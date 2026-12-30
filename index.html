@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>FF14 替代裝查詢</title>
-<meta name="description" content="貼上 FF14 推薦配裝連結，把零式、絕境、肝武換成好取得的裝備，並算出傷害差多少。">
+<meta name="description" content="FF14 自動配裝：選職業和副本，用刷得到的裝備配出一整套，並算出和最強配裝差多少。">
 <meta property="og:title" content="FF14 替代裝查詢">
 <meta property="og:description" content="推薦配裝太難刷？貼上連結，換成好取得的裝備，並算出傷害差多少。">
 <meta name="color-scheme" content="light dark">
@@ -14,9 +14,22 @@
 <body>
 <header class="top">
   <h1>FF14 替代裝查詢</h1>
-  <p>推薦配裝裡有刷不到的裝備？貼上連結，換成好取得的，並看傷害差多少。</p>
+  <p>選職業和副本，用你刷得到的裝備配出一整套，並看和最強配裝差多少。</p>
 </header>
 <main>
+  <form id="auto" class="auto">
+    <label class="field">職業<select id="auto-job"></select></label>
+    <label class="field">副本<select id="auto-duty"></select></label>
+    <span id="auto-own" hidden>
+      <label class="field">副本等級<select id="auto-level"></select></label>
+      <label class="field">同步裝等<select id="auto-sync"></select></label>
+    </span>
+    <label class="field">GCD 上限（可不填）<input type="number" id="auto-gcd" min="1.5" max="2.5" step="0.01" placeholder="不限" aria-describedby="auto-help"></label>
+    <button type="submit" class="primary">自動配裝</button>
+    <p id="auto-help" class="detail">GCD 不填時，只看每威力的傷害期望，結果會偏慢。你的職業有習慣的 GCD 就填上，例如 2.47。</p>
+  </form>
+  <details class="box" id="paste">
+  <summary>已經有配裝？貼上來，換掉難刷的部位</summary>
   <form id="load" class="load">
     <label for="link">推薦配裝</label>
     <div class="load-line">
@@ -25,9 +38,10 @@
       <button type="button" id="example">看範例</button>
     </div>
     <p id="load-help" class="detail">可以貼 Asvel 配裝器的分享連結，或自動配裝網站 bis.xivtc.com 的網址、整頁複製的文字。</p>
-    <p id="load-status" role="status" hidden>正在依網址的設定模擬配裝，最多約 15 秒… <progress max="1" value="0" aria-label="模擬進度"></progress></p>
-    <p id="load-message" class="message" role="alert"></p>
   </form>
+  </details>
+  <p id="load-status" role="status" hidden><span id="load-text"></span> <progress max="1" value="0" aria-label="計算進度"></progress></p>
+  <p id="load-message" class="message" role="alert"></p>
   <div id="app" hidden></div>
 </main>
 <footer>

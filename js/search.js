@@ -3,17 +3,52 @@ import { bestGrade, successRate, slotsOf, MATERIA_VALUES } from './game.js';
 import { Evaluator, baseStats, gearStats, gearsetTotals, syncedLevel, VECTOR_SIZE } from './calc.js';
 
 const TIER_ORDER = { easy: 0, mid: 1, hard: 2 };
-const BEAM = 800;
+// Without any starts the result is not refined, which is good enough to tell foods apart.
+const THOROUGH = { beam: 250, starts: 4 };
+const QUICK = { beam: 200, starts: 0 };
+const CLOSE = 0.998; // a quick result this near to the best one may still overtake it
 const SHORTLIST = 100;
+
+// The value that would be at `index` if the array was sorted ascending. Reorders the array.
+function nthSmallest(values, index) {
+  let low = 0;
+  let high = values.length - 1;
+  while (low < high) {
+    const pivot = values[(low + high) >> 1];
+    let i = low;
+    let j = high;
+    while (i <= j) {
+      while (values[i] < pivot) i++;
+      while (values[j] > pivot) j--;
+      if (i <= j) {
+        const swap = values[i];
+        values[i++] = values[j];
+        values[j--] = swap;
+      }
+    }
+    if (index <= j) high = j;
+    else if (index >= i) low = i;
+    else break;
+  }
+  return values[index];
+}
 
 // Indices of the highest scores that are at least `minimum`, best first.
 function topIndices(scores, limit, minimum = 0) {
   let threshold = minimum;
-  if (scores.length > limit) threshold = Math.max(minimum, Float64Array.from(scores).sort()[scores.length - limit]);
+  if (scores.length > limit) threshold = Math.max(minimum, nthSmallest(Float64Array.from(scores), scores.length - limit));
   const ret = [];
   for (let i = 0; i < scores.length; i++) if (scores[i] >= threshold) ret.push(i);
   return ret.sort((a, b) => scores[b] - scores[a]);
 }
+
+// Attributes of relic weapons are chosen by the player: two at the cap and a small third one. Only the final stage of
+// level 90 is known well enough. Paladins split them over sword and shield, which is not covered.
+const RELIC_LEVEL = 665;
+const RELIC_THIRD = 72;
+const isKnownRelic = gear => gear.custom && gear.level === RELIC_LEVEL && gear.slot === 13;
+
+const toPiece = ({ gear, materias, customStats }) => ({ id: gear.id, materias, ...(customStats && { customStats }) });
 
 // options: { categories: string[], meld: 'none'|'one'|'full', gcd: 'keep'|'same'|'any',
 //            minLevel, wearLevel, tcOnly }
@@ -36,6 +71,11 @@ export class Finder {
     return this.evaluator.toVector(gearStats(this.data, gear, piece.materias, piece.customStats, this.set));
   }
 
+  // How far a result is from the recast limit, 0 if it satisfies the limit.
+  gcdMiss({ allowed, gcd }) {
+    return allowed ? 0 : Math.abs(gcd - this.targetGcd);
+  }
+
   gcdAllowed(speed, evaluator = this.evaluator) {
     if (this.options.gcd === 'any') return true;
     const gcd = evaluator.gcd(speed);
@@ -48,7 +88,8 @@ export class Finder {
     const wearLevel = Math.min(this.options.wearLevel, job.maxLevel ?? 100);
     const ret = [];
     for (const gear of this.data.gears.values()) {
-      if (gear.slot !== slot || gear.id === excludeId || gear.dead || gear.composite || gear.restricted || gear.custom) continue;
+      if (gear.slot !== slot || gear.id === excludeId || gear.dead || gear.composite || gear.restricted) continue;
+      if (gear.custom && !isKnownRelic(gear)) continue;
       if (gear.level < minLevel || gear.equipLevel > wearLevel || tcOnly && gear.noTc) continue;
       if (!this.categories.has(gear.source.category.id) || !this.data.usableBy(gear, this.set.job)) continue;
       if (slot !== 2 && gear.stats[job.main] === undefined && gear.stats.main === undefined) continue;
@@ -57,8 +98,23 @@ export class Finder {
     return ret;
   }
 
+  // Every way to spread the attributes of a relic weapon, in the same shape as melds.
+  relicStats(gear) {
+    const { set, data, evaluator } = this;
+    const stats = evaluator.job.subs.filter(s => s !== 'PIE');
+    const caps = data.caps(gear);
+    const ret = [];
+    stats.forEach((a, i) => stats.slice(i + 1).forEach(b => stats.forEach(third => {
+      if (third === a || third === b) return;
+      const customStats = { [a]: caps[a], [b]: caps[b], [third]: RELIC_THIRD };
+      ret.push({ gear, materias: [], customStats, vector: evaluator.toVector(gearStats(data, gear, [], customStats, set)) });
+    })));
+    return ret;
+  }
+
   // Every distinct way to meld a gear, as { gear, materias, vector }.
   melds(gear) {
+    if (gear.custom) return this.relicStats(gear);
     const { set, data, evaluator } = this;
     const { meld } = this.options;
     const stats = evaluator.job.subs.filter(s => s !== 'PIE');
@@ -140,7 +196,7 @@ export class Finder {
         const allowed = this.gcdAllowed(v[5]);
         const damage = evaluator.damageOf(v);
         if (!best || allowed && !best.allowed || allowed === best.allowed && damage > best.damage) {
-          best = { id: gear.id, materias: option.materias, damage, gcd: evaluator.gcd(v[5]), allowed };
+          best = { ...toPiece(option), damage, gcd: evaluator.gcd(v[5]), allowed };
         }
       }
       if (best) ret.push(best);
@@ -173,8 +229,9 @@ export class Finder {
   }
 
   // Replaces all given slots at once. Beam search, then exhaustive pairwise improvement.
-  solve(keys, progress = () => {}) {
+  solve(keys, progress = () => {}, effort = THOROUGH) {
     const { evaluator, slots, set } = this;
+    evaluator.tabulate();
     const skipped = [];
     const lists = [];
     for (const key of keys) {
@@ -202,7 +259,7 @@ export class Finder {
     // satisfies the limit gives the best result; find it by bisection and collect good states on the way.
     const finals = [];
     const run = weight => {
-      const states = this.beam(lists, fixed, weight, ringA, ringB, clash, rate, finals);
+      const states = this.beam(lists, fixed, weight, ringA, ringB, clash, rate, finals, effort.beam);
       const speed = states[0].v[5];
       return this.gcdAllowed(speed) ? 0 : Math.sign(evaluator.gcd(speed) - this.targetGcd);
     };
@@ -225,9 +282,9 @@ export class Finder {
     finals.sort((x, y) => y.score - x.score);
 
     // Improve several distinct starting points so that one local optimum does not decide the result.
-    const starts = finals.slice(0, 1);
+    const starts = finals.slice(0, Math.min(1, effort.starts));
     for (const s of finals) {
-      if (starts.length >= 4) break;
+      if (starts.length >= effort.starts) break;
       if (starts.every(t => t.choice.filter((c, i) => c !== s.choice[i]).length > n / 3)) starts.push(s);
     }
     let best = finals[0];
@@ -243,14 +300,14 @@ export class Finder {
     const pieces = {};
     lists.forEach(({ key, list }, i) => {
       const o = list[best.choice[i]];
-      pieces[key] = { id: o.gear.id, materias: o.materias };
+      pieces[key] = toPiece(o);
     });
     return { pieces, skipped, gcdMet: this.gcdAllowed(best.v[5]) };
   }
 
   // Beam search over all lists, best state first. `weight` is the relative value of one point of speed.
   // The best complete sets under the real recast limit are added to `finals`.
-  beam(lists, fixed, weight, ringA, ringB, clash, rate, finals) {
+  beam(lists, fixed, weight, ringA, ringB, clash, rate, finals, width) {
     const { evaluator } = this;
     const n = lists.length;
     // Slots not decided yet are represented by their best option judged alone.
@@ -281,14 +338,17 @@ export class Finder {
           const o = list[c].vector;
           scores[p * size + c] = partner && clash(list[c], partner) ? -1
             : evaluator.damage(s[0] + o[0], s[1] + o[1], s[2] + o[2], s[3] + o[3], s[4] + o[4], s[6] + o[6]) *
-              Math.exp(weight * (s[5] + o[5]));
+              (weight === 0 ? 1 : Math.exp(weight * (s[5] + o[5])));
         }
       }
       if (level === n - 1) {
+        const total = new Array(VECTOR_SIZE);
         const rated = scores.map((score, index) => {
           if (score < 0) return -Infinity;
+          const { v } = states[Math.floor(index / size)];
           const o = list[index % size].vector;
-          return rate(states[Math.floor(index / size)].v.map((x, i) => x + o[i]));
+          for (let i = 0; i < VECTOR_SIZE; i++) total[i] = v[i] + o[i];
+          return rate(total);
         });
         for (const index of topIndices(rated, 200, -Number.MAX_VALUE)) {
           const parent = states[Math.floor(index / size)];
@@ -300,7 +360,7 @@ export class Finder {
       const openRing = level === ringA && ringB > level || level === ringB && ringA > level ? level
         : [ringA, ringB].find(r => r >= 0 && r < level && (r === ringA ? ringB : ringA) > level);
       const kept = new Map();
-      for (const index of topIndices(scores, BEAM * 2)) {
+      for (const index of topIndices(scores, width * 2)) {
         const parent = states[Math.floor(index / size)];
         const c = index % size;
         const o = list[c].vector;
@@ -309,7 +369,7 @@ export class Finder {
           : lists[openRing].list[openRing === level ? c : parent.choice[openRing]].gear.id;
         const id = `${v.join()},${ring}`;
         if (!kept.has(id)) kept.set(id, { v, choice: [...parent.choice, c] });
-        if (kept.size >= BEAM) break;
+        if (kept.size >= width) break;
       }
       states = [...kept.values()];
     }
@@ -372,6 +432,44 @@ export class Finder {
     }
     return { v, choice, score };
   }
+}
+
+// Works out all slots of a set and its food. The best food depends on the gear and the other way around, so every
+// kind of food gets a quick search, and the most promising ones a thorough one.
+export function gearUp(data, set, options, progress = () => {}) {
+  const slots = slotsOf(set.job);
+  const keys = slots.map(s => s.key);
+  // The search judges each slot next to the pieces of the others, so it must not start from an empty set.
+  const start = {};
+  const finder = new Finder(data, { ...set, pieces: {} }, options);
+  for (const { key, slot } of slots) {
+    const [gear] = finder.candidates(slot).filter(g => key !== '-12' || !g.unique || g.id !== start['12']?.id)
+      .sort((a, b) => b.level - a.level);
+    if (gear) start[key] = { id: gear.id, materias: [] };
+  }
+  const run = (from, food, effort, onProgress) => {
+    const { pieces, skipped, gcdMet } = new Finder(data, { ...set, pieces: from, food }, options).solve(keys, onProgress, effort);
+    const result = { ...set, pieces, food };
+    const { damage, gcd } = gearsetTotals(data, result);
+    return { set: result, skipped, gcdMet, damage, miss: finder.gcdMiss({ allowed: gcdMet, gcd }) };
+  };
+  const better = (a, b) => a.miss - b.miss || b.damage - a.damage;
+
+  const kinds = new Map();
+  for (const food of data.foods.values()) {
+    if (options.tcOnly && food.noTc || !data.usableBy(food, set.job)) continue;
+    const kind = Object.keys(food.stats).filter(s => finder.evaluator.keys.includes(s)).sort().join();
+    if (kind && !(kinds.get(kind)?.level >= food.level)) kinds.set(kind, food);
+  }
+  const foods = kinds.size > 0 ? [...kinds.values()].map(f => f.id) : [undefined];
+  const quick = foods.map((food, i) => {
+    progress(0.4 * i / foods.length);
+    return run(start, food, QUICK);
+  }).sort(better);
+  const finalists = quick.slice(0, 2).filter(q => q.miss === quick[0].miss && q.damage > quick[0].damage * CLOSE);
+  const results = finalists.map((q, i) =>
+    run(q.set.pieces, q.set.food, THOROUGH, p => progress(0.4 + 0.6 * (i + p) / finalists.length)));
+  return [...results, ...quick].sort(better)[0];
 }
 
 // Expected number of materia consumed by overmelding a piece, successful ones included.

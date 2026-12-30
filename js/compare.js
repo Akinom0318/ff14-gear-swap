@@ -134,22 +134,3 @@ function findJob(data, source, hits, defaultJob) {
   const named = [...source.matchAll(/\(([A-Z]{3})\)/g)].map(m => m[1]).find(job => jobs.includes(job));
   return named ?? (jobs.includes(defaultJob) ? defaultJob : jobs[0]);
 }
-
-// The original relic, or the same relic of another job, because its attributes are chosen by the player.
-export function relicPieces(data, set, job) {
-  const pieces = {};
-  for (const { key, slot } of slotsOf(job)) {
-    if (slot !== 2 && !WEAPON_SLOTS.includes(slot)) continue;
-    const piece = Object.values(set.pieces).find(p => {
-      const gear = data.gears.get(p.id);
-      return gear.custom && (gear.slot === slot || slot !== 2 && WEAPON_SLOTS.includes(gear.slot));
-    });
-    if (!piece || Object.keys(piece.customStats ?? {}).some(stat => !JOBS[job].subs.includes(stat))) continue;
-    const { level, source, equipLevel } = data.gears.get(piece.id);
-    const relic = data.usableBy(data.gears.get(piece.id), job) ? data.gears.get(piece.id)
-      : [...data.gears.values()].find(g => g.custom && g.slot === slot && g.level === level && g.equipLevel === equipLevel &&
-        g.source.category === source.category && data.usableBy(g, job));
-    if (relic) pieces[key] = { ...piece, id: relic.id };
-  }
-  return pieces;
-}

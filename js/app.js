@@ -1,10 +1,11 @@
-import { JOBS, STAT_NAMES, CLANS, RACES, JOB_LEVELS, MATERIA_VALUES, SYNC_LEVEL_OF_JOB_LEVEL, slotsOf } from './game.js';
+import { JOBS, STAT_NAMES, CLANS, RACES, JOB_LEVELS, MATERIA_VALUES, SYNC_LEVEL_OF_JOB_LEVEL, DUTIES, ROLE_NAMES, slotsOf }
+  from './game.js';
 import { CATEGORIES, TIERS } from './categories.js';
 import { GearData, floor, gearsetTotals, syncedLevel } from './calc.js';
 import { extractCode, ShareError } from './share.js';
 import { gearsetFromCode, codeFromGearset } from './gearset.js';
 import { Finder, overmeldCost } from './search.js';
-import { dutyLevel, isBisText, readPasted, relicPieces } from './compare.js';
+import { dutyLevel, isBisText, readPasted } from './compare.js';
 
 const EXAMPLE = '17i3Geo9w2PHWDIthhk5fCv1B6pMv5qNY0SiP9vzdXTKW';
 const ASVEL = 'https://asvel.github.io/ffxiv-gearing/?';
@@ -13,7 +14,8 @@ const LEVEL_MARGIN = 30;
 const FOOD = 'food';
 const FOOD_LIMIT = 10;
 const RIVAL_LIMIT = 4;
-const SIMULATION_RANGE = 65; // item levels below the limit that are still worth trying
+const LEVEL_RANGE = 65; // item levels below the limit that are still worth trying
+const OWN_DUTY = 'own';
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -24,6 +26,7 @@ let data;
 let original;   // the recommended gearset, never changed
 let current;    // the gearset being edited
 let unknown = [];
+let auto;         // { gcd, wearLevel, clan } when both sets were worked out here; the original is then the best set of all
 let origin = '';  // how the original was made, when it did not come from a share link
 let selected = new Set();
 let open;       // slot whose alternatives are shown, or FOOD
@@ -36,17 +39,18 @@ let rivalMessage = '';
 const openDetails = new Set();
 let notice = '';
 const options = { categories: CATEGORIES.filter(c => c.on).map(c => c.id), meld: 'none', gcd: 'keep', clan: 0,
-  minLevel: 1, wearLevel: 100, tcOnly: true, ...storedOptions() };
+  minLevel: 1, wearLevel: 100, tcOnly: true, form: {}, ...storedOptions() };
 
 function storedOptions() {
   try {
-    const { categories, meld, gcd, clan, wearLevel } = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {};
+    const { categories, meld, gcd, clan, wearLevel, form } = JSON.parse(localStorage.getItem(STORAGE_KEY)) ?? {};
     const ret = {};
     if (Array.isArray(categories)) ret.categories = categories.filter(id => CATEGORIES.some(c => c.id === id));
     if (['none', 'one', 'full'].includes(meld)) ret.meld = meld;
     if (['keep', 'same', 'any'].includes(gcd)) ret.gcd = gcd;
     if (clan >= 0 && clan < CLANS.length) ret.clan = clan;
     if (JOB_LEVELS.includes(wearLevel)) ret.wearLevel = wearLevel;
+    if (form && typeof form === 'object') ret.form = form;
     return ret;
   } catch {
     return {};
@@ -55,8 +59,8 @@ function storedOptions() {
 
 function storeOptions() {
   try {
-    const { categories, meld, gcd, clan, wearLevel } = options;
-    localStorage.setItem(STORAGE_KEY, JSON.stringify({ categories, meld, gcd, clan, wearLevel }));
+    const { categories, meld, gcd, clan, wearLevel, form } = options;
+    localStorage.setItem(STORAGE_KEY, JSON.stringify({ categories, meld, gcd, clan, wearLevel, form }));
   } catch { /* storage may be unavailable, options just will not persist */ }
 }
 
@@ -95,46 +99,54 @@ function cancel() {
   startWorker();
 }
 
+const gcdLimit = gcd => ({ gcd: gcd ? 'keep' : 'any', targetGcd: gcd });
+const searchOptions = () => auto ? { ...options, ...gcdLimit(auto.gcd) } : options;
+
 // Only the latest request matters.
 function ask(message, onProgress) {
   cancel();
   return new Promise((resolve, reject) => {
     pending = { id: ++requestId, resolve, reject, onProgress };
-    worker.postMessage({ id: requestId, set: current, options, reference: original, ...message });
+    worker.postMessage({ id: requestId, set: current, options: searchOptions(), reference: original, ...message });
   });
 }
 
 // --- loading --------------------------------------------------------------------------------------------------------
 
-const load = (code, resultCode) => show(gearsetFromCode(data, code), resultCode);
+function load(code, resultCode, autoSettings) {
+  const loaded = gearsetFromCode(data, code);
+  let result;
+  try {
+    result = resultCode && gearsetFromCode(data, resultCode).set;
+  } catch (error) {
+    if (!(error instanceof ShareError)) throw error;
+  }
+  show(loaded, result, autoSettings);
+}
 
-function show(loaded, resultCode) {
+function show(loaded, result, autoSettings) {
   cancel();
   busy = false;
   original = { ...loaded.set, clan: options.clan };
   unknown = loaded.unknown;
   origin = '';
+  auto = autoSettings;
   current = copy(original);
-  if (resultCode) {
-    try {
-      const result = gearsetFromCode(data, resultCode).set;
-      if (result.job === original.job) current = { ...result, clan: options.clan };
-      // Share codes do not keep the order of rings without materia.
-      const { '12': a, '-12': b } = current.pieces;
-      const [ringA, ringB] = [original.pieces['12']?.id, original.pieces['-12']?.id];
-      if (a && b && a.id !== ringA && b.id !== ringB && (a.id === ringB || b.id === ringA)) {
-        current.pieces = { ...current.pieces, '12': b, '-12': a };
-      }
-    } catch (error) {
-      if (!(error instanceof ShareError)) throw error;
+  if (result?.job === original.job) {
+    current = { ...result, clan: options.clan };
+    // Share codes do not keep the order of rings without materia.
+    const { '12': a, '-12': b } = current.pieces;
+    const [ringA, ringB] = [original.pieces['12']?.id, original.pieces['-12']?.id];
+    if (a && b && a.id !== ringA && b.id !== ringB && (a.id === ringB || b.id === ringA)) {
+      current.pieces = { ...current.pieces, '12': b, '-12': a };
     }
   }
   const gears = Object.values(original.pieces).map(p => data.gears.get(p.id));
-  options.minLevel = defaultMinLevel();
+  options.minLevel = auto ? lowestUseful(original) : defaultMinLevel();
   options.tcOnly = gears.every(g => !g.noTc);
-  foodPicked = resultCode !== undefined && current.food !== bestFood();
+  foodPicked = result !== undefined && current.food !== bestFood();
   useBestFood();
-  selected = new Set(slotKeys().filter(isHard));
+  selected = new Set(auto ? slotKeys() : slotKeys().filter(isHard));
   open = alternatives = undefined;
   notice = rivalMessage = '';
   rivals = [];
@@ -144,7 +156,9 @@ function show(loaded, resultCode) {
 
 const defaultMinLevel = () => Math.max(1, Math.min(original.syncLevel ?? Infinity,
   ...Object.values(original.pieces).map(p => data.gears.get(p.id).level)) - LEVEL_MARGIN);
-const rankFoods = () => new Finder(data, current, options, original).foods();
+const lowestUseful = ({ jobLevel, syncLevel }) =>
+  Math.max(1, Math.min(syncLevel ?? SYNC_LEVEL_OF_JOB_LEVEL[jobLevel], data.tcMaxLevel) - LEVEL_RANGE);
+const rankFoods = () => new Finder(data, current, searchOptions(), original).foods();
 
 // The current food stays when it is as good as the best one, or when no food fits.
 function bestFood() {
@@ -161,34 +175,41 @@ function useBestFood() {
 const copy = set => ({ ...set, pieces: { ...set.pieces } });
 const slotKeys = () => slotsOf(original.job).map(s => s.key).filter(key => original.pieces[key]);
 const isHard = key => !options.categories.includes(data.gears.get(original.pieces[key].id).source.category.id);
-const isSwapped = key => JSON.stringify(current.pieces[key]) !== JSON.stringify(original.pieces[key]);
+const pieceKey = ({ id, materias, customStats = {} }) => JSON.stringify([id, materias, Object.entries(customStats).sort()]);
+const isSwapped = key => pieceKey(current.pieces[key]) !== pieceKey(original.pieces[key]);
 
 function updateUrl() {
   const s = codeFromGearset(data, original);
   const r = codeFromGearset(data, current);
-  history.replaceState(null, '', `?s=${s}${r === s ? '' : `&r=${r}`}`);
+  history.replaceState(null, '', `?s=${s}${r === s ? '' : `&r=${r}`}${auto ? `&auto=${auto.gcd ?? ''}` : ''}`);
 }
+
+const slotNames = keys => slotsOf(original.job).filter(s => keys.includes(s.key)).map(s => s.name).join('、');
 
 // --- actions --------------------------------------------------------------------------------------------------------
 
 async function solve() {
   const keys = slotKeys().filter(key => selected.has(key));
   if (keys.length === 0) return;
+  const whole = auto && !foodPicked && keys.length === slotKeys().length;
+  if (whole && (auto.wearLevel !== options.wearLevel || auto.clan !== options.clan)) {
+    submitAuto({ ...original, gcd: auto.gcd });
+    return;
+  }
   busy = true;
   notice = '';
   open = alternatives = undefined;
   render();
   try {
-    const { pieces, skipped, gcdMet } = await ask({ type: 'solve', keys }, progress => {
+    const { pieces, skipped, gcdMet, set } = await ask({ type: whole ? 'gear' : 'solve', keys }, progress => {
       const meter = $('progress');
       if (meter) meter.value = progress;
     });
-    current = { ...current, pieces: { ...current.pieces, ...pieces } };
+    current = { ...current, ...(set && { food: set.food }), pieces: { ...current.pieces, ...(set ?? { pieces }).pieces } };
     useBestFood();
     const messages = [];
     if (skipped.length > 0) {
-      const names = skipped.map(key => slotsOf(original.job).find(s => s.key === key).name).join('、');
-      messages.push(`${names}找不到符合條件的裝備，維持原樣。可以多開幾種取得方式，或調低裝等下限。`);
+      messages.push(`${slotNames(skipped)}找不到符合條件的裝備，維持原樣。可以多開幾種取得方式，或調低裝等下限。`);
     }
     if (!gcdMet) messages.push('這些條件下湊不到指定的 GCD，已給出最接近的組合。');
     notice = messages.join('');
@@ -289,25 +310,41 @@ function pushRival(rival) {
   rivalText = '';
 }
 
-// Links of the automatic gearing site hold no gear, so the gearset is worked out here from the same settings.
-async function solveSettings({ job, jobLevel, syncLevel, clan, gcd }, relic, onProgress) {
-  const limit = Math.min(syncLevel ?? SYNC_LEVEL_OF_JOB_LEVEL[jobLevel], data.tcMaxLevel);
-  const search = { categories: CATEGORIES.map(c => c.id), meld: 'full', gcd: gcd ? 'keep' : 'any', targetGcd: gcd,
-    minLevel: Math.max(1, limit - SIMULATION_RANGE), wearLevel: Math.max(options.wearLevel, jobLevel), tcOnly: true };
-  const keys = slotsOf(job).map(s => s.key).filter(key => !relic[key]);
-  let set = { job, jobLevel, syncLevel, clan, food: undefined, pieces: relic };
-  let met;
-  // The best food depends on the gear and the other way around.
-  for (let round = 0; round < 2; round++) {
-    const result = await ask({ type: 'solve', keys, set, options: search, reference: set }, p => onProgress((round + p) / 2));
-    const { food } = set;
-    set = { ...set, pieces: { ...relic, ...result.pieces } };
-    met = result.gcdMet;
-    const [best] = new Finder(data, set, search).foods();
-    if (best) set.food = best.id;
-    if (set.food === food) break;
-  }
-  return { set, problems: met ? [] : [`湊不到 GCD ${gcd}`] };
+// The best set for a duty when every source of gear is allowed.
+const bestGear = ({ job, jobLevel, syncLevel, clan, gcd }, onProgress) => ask({
+  type: 'gear',
+  set: { job, jobLevel, syncLevel, clan, pieces: {} },
+  options: { ...gcdLimit(gcd), categories: CATEGORIES.map(c => c.id), meld: 'full', minLevel: lowestUseful({ jobLevel, syncLevel }),
+    wearLevel: Math.max(options.wearLevel, jobLevel), tcOnly: true },
+}, onProgress);
+
+// Works out a set from the allowed sources, and the best set of all to compare it with.
+async function gearFor(settings, onProgress) {
+  const { job, jobLevel, syncLevel, gcd } = settings;
+  const { clan, wearLevel, categories, meld } = options;
+  const best = await bestGear({ ...settings, clan }, p => onProgress(p * 0.6));
+  const mine = await ask({
+    type: 'gear',
+    set: { job, jobLevel, syncLevel, clan, pieces: {} },
+    options: { ...gcdLimit(gcd), categories, meld, minLevel: lowestUseful(settings), wearLevel, tcOnly: true },
+  }, p => onProgress(0.6 + p * 0.4));
+  // Slots without any allowed gear are filled from the best set, which may change the best food.
+  const withFood = set => {
+    const [food] = new Finder(data, set, { ...gcdLimit(gcd), tcOnly: true }).foods();
+    return food?.allowed ? { ...set, food: food.id } : set;
+  };
+  const strongest = withFood(best.set);
+  const result = withFood({ ...mine.set, pieces: { ...best.set.pieces, ...mine.set.pieces } });
+  const [a, b] = [strongest, result].map(set => gearsetTotals(data, set));
+  const miss = totals => gcd ? Math.max(0, totals.gcd - gcd) : 0;
+  // The search is not exact, so the restricted set may end up slightly ahead.
+  const ahead = miss(b) < miss(a) || miss(b) === miss(a) && b.damage > a.damage;
+  show({ set: ahead ? result : strongest, unknown: [] }, result, { gcd, clan, wearLevel });
+  const messages = [];
+  if (mine.skipped.length > 0) messages.push(`${slotNames(mine.skipped)}在你願意刷的來源裡找不到，先放最強的那件。`);
+  if (miss(b) > 0) messages.push(`湊不到 GCD ${gcd}，已給出最接近的組合。`);
+  notice = messages.join('');
+  render();
 }
 
 async function simulate(settings) {
@@ -317,11 +354,12 @@ async function simulate(settings) {
   open = alternatives = undefined;
   render();
   try {
-    const { set, problems } = await solveSettings(settings, relicPieces(data, original, settings.job), progress => {
+    const { set, gcdMet } = await bestGear(settings, progress => {
       const meter = $('progress');
       if (meter) meter.value = progress;
     });
-    pushRival({ title: '模擬的自動配裝', set, own: { jobLevel, syncLevel, clan }, simulated: true, problems });
+    pushRival({ title: '模擬的自動配裝', set, own: { jobLevel, syncLevel, clan }, simulated: true,
+      problems: gcdMet ? [] : [`湊不到 GCD ${settings.gcd}`] });
     notice = '';
   } catch (error) {
     if (error.name === 'AbortError') return;
@@ -409,8 +447,8 @@ function row({ key, name }, after) {
     <div class="piece">
       <div class="line">${gearName(gear)}</div>
       <div class="line">${sourceTag(gear)}</div>
-      ${swapped ? `<div class="line was">原本：${esc(before.name)}（${esc(before.source.category.name)}）
-        <button type="button" class="link" id="undo${key}" data-undo="${key}" ${busy ? 'disabled' : ''}>換回來</button></div>` : ''}
+      ${swapped ? `<div class="line was">${auto ? '最強配裝用' : '原本'}：${esc(before.name)}（${esc(before.source.category.name)}）
+        <button type="button" class="link" id="undo${key}" data-undo="${key}" ${busy ? 'disabled' : ''}>${auto ? '改用這件' : '換回來'}</button></div>` : ''}
     </div>
     <div class="melds">${materiaList(gear, piece)}</div>
     <div class="effect">${swapped ? damageChange(after.damage, damageWithOriginal(key)) : ''}</div>
@@ -425,7 +463,7 @@ function alternativeList(key) {
     return '<p class="alts detail">沒有符合條件的裝備。可以多開幾種取得方式，或調低裝等下限。</p>';
   }
   const base = damageWithOriginal(key);
-  return `<div class="alts"><p class="detail">傷害增減是和這格原本的裝備比，其他部位照你現在這套。</p><ol>${alternatives.map((a, i) => {
+  return `<div class="alts"><p class="detail">傷害增減是和${auto ? '最強配裝這格' : '這格原本'}的裝備比，其他部位照你現在這套。</p><ol>${alternatives.map((a, i) => {
     const gear = data.gears.get(a.id);
     return `<li><div class="piece"><div class="line">${gearName(gear)}</div><div class="line">${sourceTag(gear)}</div></div>
       <div class="melds">${materiaList(gear, a)}</div>
@@ -460,13 +498,13 @@ function foodRow(after) {
     <div class="piece">
       <div class="line">${food ? foodName(food) : '<span class="detail">沒有使用食物</span>'}</div>
       ${better ? `<div class="line"><button type="button" class="link" id="best-food" data-food="${best.id}" ${busy ? 'disabled' : ''}>換成最划算的${esc(data.foods.get(best.id).name)}</button><span class="detail">比現在 ${percent(best.damage, after.damage)}</span></div>` : ''}
-      ${swapped ? `<div class="line was">原本：${before ? esc(before.name) : '沒有使用食物'}
+      ${swapped ? `<div class="line was">${auto ? '最強配裝用' : '原本'}：${before ? esc(before.name) : '沒有使用食物'}
         <button type="button" class="link" id="undo-food" data-undo-food="1" ${busy ? 'disabled' : ''}>換回來</button></div>` : ''}
     </div>
     <div class="melds detail">${food ? foodStats(food, stats) : ''}</div>
     <div class="effect">${swapped ? damageChange(after.damage, base) : ''}</div>
     <button type="button" id="alt${FOOD}" data-alt="${FOOD}" aria-expanded="${isOpen}" ${busy ? 'disabled' : ''}>${isOpen ? '收起' : '看其他食物'}</button>
-    ${isOpen ? `<div class="alts"><p class="detail">食物不受裝等同步影響。傷害增減是和原本的食物比，裝備照你現在這套。</p><ol>${
+    ${isOpen ? `<div class="alts"><p class="detail">食物不受裝等同步影響。傷害增減是和${auto ? '最強配裝' : '原本'}的食物比，裝備照你現在這套。</p><ol>${
       foods.filter(f => f.id !== current.food).slice(0, FOOD_LIMIT).map(f => {
         const item = data.foods.get(f.id);
         return `<li><div class="piece"><div class="line">${foodName(item)}</div></div>
@@ -478,18 +516,22 @@ function foodRow(after) {
   </li>`;
 }
 
+const levelOptions = selectedLevel =>
+  JOB_LEVELS.map(l => `<option ${l === selectedLevel ? 'selected' : ''}>${l}</option>`).join('');
+
+function syncOptions(jobLevel, syncLevel) {
+  const levels = [...new Set([...data.syncLevels[jobLevel], ...(syncLevel ? [syncLevel] : [])])].sort((a, b) => b - a);
+  const none = jobLevel === 100 ? '沒有同步' : `沒有另外設定（最高 il${SYNC_LEVEL_OF_JOB_LEVEL[jobLevel]}）`;
+  return `<option value="">${none}</option>${levels.map(l =>
+    `<option value="${l}" ${l === syncLevel ? 'selected' : ''}>il${l}</option>`).join('')}`;
+}
+
 function dutySettings(disabled) {
   const { jobLevel, syncLevel } = original;
-  const limit = SYNC_LEVEL_OF_JOB_LEVEL[jobLevel];
-  const levels = [...new Set([...data.syncLevels[jobLevel], ...(syncLevel ? [syncLevel] : [])])].sort((a, b) => b - a);
-  const none = jobLevel === 100 ? '沒有同步' : `沒有另外設定（最高 il${limit}）`;
   return `<div class="more duty">
-      <label class="field">副本等級<select id="jobLevel" ${disabled}>${JOB_LEVELS.map(l =>
-        `<option ${l === jobLevel ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="field">你的角色等級<select id="wearLevel" ${disabled}>${JOB_LEVELS.map(l =>
-        `<option ${l === options.wearLevel ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
-      <label class="field">副本同步裝等<select id="syncLevel" ${disabled}><option value="">${none}</option>${levels.map(l =>
-        `<option value="${l}" ${l === syncLevel ? 'selected' : ''}>il${l}</option>`).join('')}</select></label>
+      ${auto ? '' : `<label class="field">副本等級<select id="jobLevel" ${disabled}>${levelOptions(jobLevel)}</select></label>`}
+      <label class="field">你的角色等級<select id="wearLevel" ${disabled}>${levelOptions(options.wearLevel)}</select></label>
+      ${auto ? '' : `<label class="field">副本同步裝等<select id="syncLevel" ${disabled}>${syncOptions(jobLevel, syncLevel)}</select></label>`}
       <p class="hint">這套配裝是打 ${jobLevel} 級副本用的。裝等超過上限的裝備也會一起比較，屬性壓到上限，魔晶石失效。</p>
     </div>
     ${syncRules()}`;
@@ -565,7 +607,7 @@ function comparison(before, changed) {
   return `<section class="compare" aria-labelledby="compare-title">
     <h2 id="compare-title">和其他配裝比較</h2>
     <p class="hint">全部用同一個條件算：${dutyName(original)}。</p>
-    <ul class="rows">${rivalRow({ title: '推薦配裝（原本）', set: original }, before)}${
+    <ul class="rows">${rivalRow({ title: auto ? '不限來源的最強配裝' : '推薦配裝（原本）', set: original }, before)}${
       changed ? rivalRow({ title: '你現在這套', set: current }, before) : ''}${
       rivals.map((r, i) => rivalRow(r, before, i)).join('')}</ul>
     <form id="rival-form">
@@ -591,14 +633,14 @@ function settings() {
   const disabled = busy ? 'disabled' : '';
   return `<section class="settings" aria-labelledby="settings-title">
     <h2 id="settings-title">你願意刷哪些？</h2>
-    <p class="hint">沒勾的取得方式不會出現在替代品裡，推薦配裝中屬於這些的部位會自動勾選替換。</p>
+    <p class="hint">${auto ? '只會用勾選的取得方式配裝。改完條件後，按「重新配裝」套用。' : '沒勾的取得方式不會出現在替代品裡，推薦配裝中屬於這些的部位會自動勾選替換。'}</p>
     ${Object.entries(TIERS).map(([tier, label]) => `<fieldset class="tier"><legend>${label}</legend><div class="choices">${
       CATEGORIES.filter(c => c.tier === tier).map(c => `<label class="chip ${tier}"><input type="checkbox" id="cat-${c.id}" data-category="${c.id}" ${
         options.categories.includes(c.id) ? 'checked' : ''} ${disabled}>${c.name}</label>`).join('')}</div></fieldset>`).join('')}
     ${dutySettings(disabled)}
-    <details class="box" id="more-options" ${openDetails.has('more-options') ? 'open' : ''}><summary id="more">更多條件：禁斷、GCD、裝等、種族</summary><div class="more">
+    <details class="box" id="more-options" ${openDetails.has('more-options') ? 'open' : ''}><summary id="more">更多條件：禁斷、${auto ? '' : 'GCD、'}裝等、種族</summary><div class="more">
       ${radios('meld', '禁斷鑲嵌（只有製作裝可以）', [['none', '不禁斷'], ['one', '多鑲 1 顆'], ['full', '鑲滿 5 顆']])}
-      ${radios('gcd', 'GCD', [['keep', '不能比原本慢'], ['same', '和原本相同'], ['any', '不限']])}
+      ${auto ? '' : radios('gcd', 'GCD', [['keep', '不能比原本慢'], ['same', '和原本相同'], ['any', '不限']])}
       <label class="field">裝等下限<input type="number" id="minLevel" min="1" max="999" value="${options.minLevel}" ${disabled}></label>
       <label class="field">種族<select id="clan" ${disabled}>${CLANS.map((clan, i) =>
         `<option value="${i}" ${i === options.clan ? 'selected' : ''}>${RACES[i >> 1]}・${clan}</option>`).join('')}</select></label>
@@ -634,21 +676,23 @@ function render() {
       ${unknown.length > 0 ? `<p class="message">有 ${unknown.length} 件裝備不在資料裡，已略過（${unknown.map(esc).join('、')}）。</p>` : ''}
       ${origin ? `<p class="hint">${esc(origin)}</p>` : ''}
       <ul class="rows">${slotsOf(original.job).filter(s => original.pieces[s.key]).map(s => row(s, after)).join('')}${foodRow(after)}</ul>
-      ${changed ? '<p class="hint note">每格的傷害增減，是只把那一格換回原本時的差距；各格相加不一定等於總差距。</p>' : ''}
+      ${changed ? `<p class="hint note">每格的傷害增減，是和「只把那一格換成${auto ? '最強配裝' : '原本'}那件」比；各格相加不一定等於總差距。${
+        auto ? '最強配裝是整套一起搭的，單獨換上其中一件可能反而變差。' : ''}</p>` : ''}
       ${statsTable(before, after)}
     </section>
     ${comparison(before, changed)}`;
   bar.innerHTML = `
     <div class="numbers">
       <div><span class="label">傷害期望</span> <strong>${after.damage.toFixed(2)}</strong> ${after.damage === before.damage ? '' : damageChange(after.damage, before.damage)}</div>
-      <div><span class="label">GCD</span> <strong>${after.gcd.toFixed(2)}</strong>${after.gcd === before.gcd ? '' : ` <span class="label">原 ${before.gcd.toFixed(2)}</span>`}</div>
+      <div><span class="label">GCD</span> <strong>${after.gcd.toFixed(2)}</strong>${after.gcd === before.gcd ? '' : ` <span class="label">${auto ? '最強' : '原'} ${before.gcd.toFixed(2)}</span>`}</div>
     </div>
     <p class="notice" role="status">${esc(notice)}</p>
     <div class="actions">
       ${changed ? `<a class="button" href="${ASVEL}${codeFromGearset(data, current)}" target="_blank" rel="noopener">在 Asvel 開啟</a>
         <button type="button" id="copy">複製連結</button>` : ''}
       ${busy ? '<progress id="progress" max="1" value="0" aria-label="計算進度"></progress>'
-        : `<button type="button" id="solve" class="primary" ${count === 0 ? 'disabled' : ''}>替換勾選的 ${count} 件</button>`}
+        : `<button type="button" id="solve" class="primary" ${count === 0 ? 'disabled' : ''}>${
+          !auto ? `替換勾選的 ${count} 件` : count === slotKeys().length ? '重新配裝' : `重新配勾選的 ${count} 件`}</button>`}
     </div>`;
   if (focused) $(focused)?.focus({ preventScroll: true });
 }
@@ -661,8 +705,8 @@ app.addEventListener('click', event => {
   const { alt, use, undo, food, undoFood, drop } = button.dataset;
   if (alt) toggleAlternatives(alt);
   if (use) {
-    const { id, materias } = alternatives[use];
-    setPiece(open, { id, materias });
+    const { id, materias, customStats } = alternatives[use];
+    setPiece(open, { id, materias, ...(customStats && { customStats }) });
   }
   if (undo) setPiece(undo, original.pieces[undo]);
   if (food) setFood(Number(food));
@@ -686,7 +730,7 @@ app.addEventListener('change', event => {
   if (dataset.category) {
     options.categories = CATEGORIES.map(c => c.id)
       .filter(c => c === dataset.category ? checked : options.categories.includes(c));
-    for (const key of slotKeys()) {
+    if (!auto) for (const key of slotKeys()) {
       if (data.gears.get(original.pieces[key].id).source.category.id !== dataset.category) continue;
       if (checked) selected.delete(key);
       else selected.add(key);
@@ -727,41 +771,70 @@ bar.addEventListener('click', event => {
 
 let submission = 0;
 
-async function submit(text) {
+// Runs one of the forms at the top, with its progress and errors shown below them.
+async function runForm(text, action) {
   const id = ++submission;
   const message = $('load-message');
   const status = $('load-status');
+  const meter = status.querySelector('progress');
   message.textContent = '';
   status.hidden = true;
+  const onProgress = progress => {
+    if (id !== submission) return;
+    meter.value = progress;
+    status.hidden = false;
+    const barMeter = $('progress');
+    if (barMeter) barMeter.value = progress;
+  };
+  $('load-text').textContent = text;
   try {
-    const own = new URLSearchParams(text.trim().slice(text.indexOf('?') + 1));
-    if (own.has('s')) load(extractCode(own.get('s')), own.get('r') ?? undefined);
-    else if (isBisText(text) || /[^\x00-\x7f]/.test(text)) await start(readPasted(data, text, original?.job), status);
-    else load(extractCode(text));
+    await ready;
+    await action(() => {
+      cancel();
+      busy = original !== undefined;
+      if (original) render();
+      onProgress(0);
+      return onProgress;
+    });
   } catch (error) {
     if (error.name === 'AbortError') return;
     if (!(error instanceof ShareError)) console.error(error);
-    message.textContent = error instanceof ShareError ? error.message : '讀取這條連結時出錯了，請確認連結有完整複製。';
+    if (id === submission && busy) {
+      busy = false;
+      render();
+    }
+    message.textContent = error instanceof ShareError ? error.message : '處理時出錯了，請確認內容有完整複製，或重新整理後再試。';
   } finally {
     if (id === submission) status.hidden = true;
   }
 }
 
+const submit = text => runForm('正在依網址的設定模擬配裝，最多約 15 秒…', async begin => {
+  const own = new URLSearchParams(text.trim().slice(text.indexOf('?') + 1));
+  if (own.has('s')) loadOwn(own);
+  else if (isBisText(text) || /[^\x00-\x7f]/.test(text)) await start(readPasted(data, text, original?.job), begin);
+  else load(extractCode(text));
+});
+
+const submitAuto = settings => runForm('正在配裝，通常 10 秒左右，坦克指定 GCD 可能要半分鐘以上…', begin => gearFor(settings, begin()));
+
+// Our own links hold the original gearset, the result, and the recast limit if both were worked out here.
+function loadOwn(params) {
+  const gcd = Number(params.get('auto'));
+  load(extractCode(params.get('s')), params.get('r') ?? undefined, params.has('auto')
+    ? { gcd: gcd > 1 && gcd < 3 ? gcd : undefined, clan: options.clan, wearLevel: options.wearLevel } : undefined);
+}
+
 // Starts from an automatic gearset instead of a recommended one, rated in the duty that its item level sync belongs to.
-async function start({ settings, set, own, unknown: missing = [] }, status) {
+async function start({ settings, set, own, unknown: missing = [] }, begin) {
   const wanted = settings ?? own ?? { jobLevel: 100, syncLevel: set.syncLevel };
   const duty = { jobLevel: dutyLevel(data, wanted), syncLevel: wanted.syncLevel, clan: options.clan };
   const notes = [];
   if (settings) {
-    cancel();
-    busy = false;
-    if (original) render();
-    const meter = status.querySelector('progress');
-    meter.value = 0;
-    status.hidden = false;
-    const result = await solveSettings({ ...settings, ...duty }, {}, progress => { meter.value = progress; });
+    const result = await bestGear({ ...settings, ...duty }, begin());
     set = result.set;
-    notes.push('網址裡沒有裝備，這套是本站依同樣的設定模擬的。', ...result.problems.map(p => `${p}。`));
+    notes.push('網址裡沒有裝備，這套是本站依同樣的設定模擬的。');
+    if (!result.gcdMet) notes.push(`湊不到 GCD ${settings.gcd}。`);
   }
   show({ set: { ...set, ...duty }, unknown: missing });
   const absent = slotsOf(set.job).filter(s => !set.pieces[s.key]).map(s => s.name);
@@ -773,9 +846,47 @@ async function start({ settings, set, own, unknown: missing = [] }, status) {
   render();
 }
 
+// --- automatic gearing form ---
+
+function fillAutoForm() {
+  const { job, duty = 0, jobLevel = 90, syncLevel } = options.form;
+  const roles = Object.entries(ROLE_NAMES).map(([role, label]) => `<optgroup label="${label}">${
+    Object.entries(JOBS).filter(([, j]) => j.role === role && !j.maxLevel).map(([id, j]) =>
+      `<option value="${id}" ${id === job ? 'selected' : ''}>${j.name}</option>`).join('')}</optgroup>`);
+  $('auto-job').innerHTML = roles.join('');
+  $('auto-duty').innerHTML = DUTIES.map((d, i) => `<option value="${i}">${d.name}</option>`).join('') +
+    `<option value="${OWN_DUTY}">其他（自己選等級和同步）</option>`;
+  $('auto-duty').value = duty === OWN_DUTY || DUTIES[duty] ? duty : 0;
+  const level = JOB_LEVELS.includes(jobLevel) ? jobLevel : 90;
+  $('auto-level').innerHTML = levelOptions(level);
+  $('auto-sync').innerHTML = syncOptions(level, data.syncLevels[level].includes(syncLevel) ? syncLevel : undefined);
+  $('auto-own').hidden = $('auto-duty').value !== OWN_DUTY;
+}
+
+$('auto').addEventListener('change', () => {
+  const duty = $('auto-duty').value;
+  options.form = {
+    job: $('auto-job').value,
+    duty: duty === OWN_DUTY ? duty : Number(duty),
+    jobLevel: Number($('auto-level').value),
+    syncLevel: Number($('auto-sync').value) || undefined,
+    gcd: Number($('auto-gcd').value) || undefined,
+  };
+  storeOptions();
+  fillAutoForm();
+});
+$('auto').addEventListener('submit', event => {
+  event.preventDefault();
+  ready.then(() => {
+    const { jobLevel, syncLevel } = DUTIES[$('auto-duty').value] ??
+      { jobLevel: Number($('auto-level').value), syncLevel: Number($('auto-sync').value) || undefined };
+    submitAuto({ job: $('auto-job').value, jobLevel, syncLevel, gcd: Number($('auto-gcd').value) || undefined });
+  });
+});
+
 $('load').addEventListener('submit', event => {
   event.preventDefault();
-  ready.then(() => submit($('link').value));
+  submit($('link').value);
 });
 $('link').addEventListener('keydown', event => {
   if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
@@ -784,7 +895,7 @@ $('link').addEventListener('keydown', event => {
 });
 $('example').addEventListener('click', () => {
   $('link').value = `https://asvel.github.io/ffxiv-gearing/ew/?${EXAMPLE}`;
-  ready.then(() => submit($('link').value));
+  submit($('link').value);
 });
 
 const ready = (async () => {
@@ -793,14 +904,17 @@ const ready = (async () => {
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   data = new GearData(await response.json());
   startWorker();
+  fillAutoForm();
+  // Only once: a mistyped value has to stay for the browser to point it out.
+  const { gcd } = options.form;
+  $('auto-gcd').value = gcd >= 1.5 && gcd <= 2.5 ? gcd : '';
 })();
 
 ready.then(() => {
   const params = new URLSearchParams(location.search);
-  const code = params.get('s');
-  if (!code) return;
+  if (!params.has('s')) return;
   try {
-    load(extractCode(code), params.get('r') ?? undefined);
+    loadOwn(params);
   } catch (error) {
     if (!(error instanceof ShareError)) console.error(error);
     $('load-message').textContent = '這條分享連結讀不出來，請確認有完整複製。';

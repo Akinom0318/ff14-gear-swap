@@ -36,6 +36,13 @@ input[type=text], input[type=number], select, textarea {
 }
 input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); flex: none; }
 
+.auto { display: flex; flex-wrap: wrap; gap: 12px 16px; align-items: end; }
+.auto p { flex-basis: 100%; margin: 0; }
+#auto-own { display: flex; gap: 16px; }
+#auto-own[hidden] { display: none; }
+#auto-gcd { width: 11em; }
+#paste { margin-top: 16px; }
+
 .load label { font-weight: 600; }
 .load-line { display: flex; gap: 8px; margin-top: 6px; }
 .load-line textarea { flex: 1; min-width: 0; resize: vertical; }

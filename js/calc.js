@@ -111,6 +111,7 @@ export function baseStats(set) {
 
 // Compact attribute vector used by the search: everything that affects damage or recast time.
 export const VECTOR_SIZE = 7;
+const TABLE_SIZE = 10000;
 export const vectorStats = job => [job.main, job.damage, 'CRT', 'DET', 'DHT', job.speed, 'TEN'];
 
 export class Evaluator {
@@ -144,18 +145,38 @@ export class Evaluator {
     return cap === 0 ? value : value + Math.min(cap, floor(value * this.foodRate[i] / 100));
   }
 
+  // Every attribute contributes its own factor to the damage. Index is the position in the attribute vector.
+  factor(i, value) {
+    const { main: lvMain, sub, div, det: lvDet, detTrunc } = this.level;
+    value = this.withFood(value, i);
+    if (i === 0) return floor(this.ap * (floor(value * this.party) - lvMain) / lvMain + 100) / 100;
+    if (i === 2) {
+      const crt = floor(200 * (value - sub) / div);
+      return (crt + 400) / 1000 * ((crt + 50 + this.mimicry) / 1000) + 1;
+    }
+    if (i === 3) return floor((140 * (value - lvMain) / lvDet + 1000) / detTrunc) * detTrunc / 1000;
+    if (i === 4) return 0.25 * floor(550 * (value - sub) / div + this.mimicry) / 1000 + 1;
+    return this.tank ? floor(112 * (value - sub) / div + 1000) / 1000 : 1;
+  }
+
+  // Looks factors up instead of calculating them again, for searches that rate millions of combinations.
+  tabulate() {
+    this.tables = [0, 2, 3, 4, 6].reduce((ret, i) => {
+      ret[i] = Float64Array.from({ length: TABLE_SIZE }, (_, value) => this.factor(i, value));
+      return ret;
+    }, []);
+    this.gcds = Float64Array.from({ length: TABLE_SIZE }, (_, speed) => this.gcd(speed));
+  }
+
   // Expected damage per 1 potency for total attributes without food.
   damage(main, weapon, crt, det, dht, ten) {
-    const { main: lvMain, sub, div, det: lvDet, detTrunc } = this.level;
-    main = this.withFood(main, 0);
-    crt = floor(200 * (this.withFood(crt, 2) - sub) / div);
-    det = floor((140 * (this.withFood(det, 3) - lvMain) / lvDet + 1000) / detTrunc) * detTrunc;
-    dht = floor(550 * (this.withFood(dht, 4) - sub) / div + this.mimicry);
-    ten = this.tank ? floor(112 * (this.withFood(ten, 6) - sub) / div + 1000) : 1000;
-    if (this.blue) weapon += BLU_MAGIC_DAMAGE[main - this.baseMain] ?? 0;
-    const attack = floor(this.ap * (floor(main * this.party) - lvMain) / lvMain + 100) / 100;
-    return 0.01 * (this.jobDamage + weapon) * attack * (det / 1000) * (ten / 1000) * this.job.trait *
-      ((crt + 400) / 1000 * ((crt + 50 + this.mimicry) / 1000) + 1) * (0.25 * dht / 1000 + 1);
+    if (this.blue) weapon += BLU_MAGIC_DAMAGE[this.withFood(main, 0) - this.baseMain] ?? 0;
+    const t = this.tables;
+    if (t && main < TABLE_SIZE && crt < TABLE_SIZE && det < TABLE_SIZE && dht < TABLE_SIZE && ten < TABLE_SIZE) {
+      return 0.01 * (this.jobDamage + weapon) * t[0][main] * t[3][det] * t[6][ten] * this.job.trait * t[2][crt] * t[4][dht];
+    }
+    return 0.01 * (this.jobDamage + weapon) * this.factor(0, main) * this.factor(3, det) * this.factor(6, ten) *
+      this.job.trait * this.factor(2, crt) * this.factor(4, dht);
   }
 
   damageOf(v) {
@@ -163,6 +184,7 @@ export class Evaluator {
   }
 
   gcd(speed) {
+    if (this.gcds && speed < TABLE_SIZE) return this.gcds[speed];
     const { sub, div } = this.level;
     const value = this.withFood(speed, 5);
     return floor(floor((1000 - floor(130 * (value - sub) / div)) * 2500 / 1000) * this.haste / 1000) / 100;

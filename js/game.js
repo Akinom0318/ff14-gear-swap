@@ -56,6 +56,21 @@ export const LEVELS = {
   90: { main: 390, sub: 400, div: 1900, det: 1900, detTrunc: 1, ap: 195, apTank: 156 },
   100: { main: 440, sub: 420, div: 2780, det: 2780, detTrunc: 1, ap: 237, apTank: 190 },
 };
+// Duties with a fixed item level, from the game data of the Traditional Chinese client.
+export const DUTIES = [
+  { name: '異聞阿羅阿羅島', jobLevel: 90, syncLevel: 665 },
+  { name: '異聞六根山', jobLevel: 90, syncLevel: 665 },
+  { name: '異聞希拉狄哈水道', jobLevel: 90, syncLevel: 635 },
+  { name: '100 級副本，沒有同步', jobLevel: 100 },
+  { name: '絕 光暗未來殲滅戰', jobLevel: 100, syncLevel: 735 },
+  { name: '絕 歐米茄驗證戰', jobLevel: 90, syncLevel: 635 },
+  { name: '絕 龍詩戰爭', jobLevel: 90, syncLevel: 605 },
+  { name: '絕 亞歷山大殲滅戰', jobLevel: 80, syncLevel: 475 },
+  { name: '絕 究極武器破壞作戰', jobLevel: 70, syncLevel: 375 },
+  { name: '絕 巴哈姆特殲滅戰', jobLevel: 70, syncLevel: 345 },
+];
+export const ROLE_NAMES = { tank: '坦克', healer: '治療', melee: '近戰', ranged: '遠程物理', caster: '遠程魔法' };
+
 export const JOB_LEVELS = [50, 60, 70, 80, 90, 100];
 export const SYNC_LEVEL_OF_JOB_LEVEL = { 50: 130, 60: 270, 70: 400, 80: 530, 90: 660, 100: 790 };
 
