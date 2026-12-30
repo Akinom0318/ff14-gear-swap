@@ -7,6 +7,7 @@ export const floor = value => Math.trunc(value + 1e-7);
 export class GearData {
   constructor(raw) {
     this.tcMaxLevel = raw.tcMaxLevel;
+    this.syncLevels = raw.syncLevels;
     this.raw = raw;
     this.levelIndex = new Map(raw.levelCaps.level.map((level, i) => [level, i]));
     this.capsCache = new Map();
@@ -30,7 +31,7 @@ export class GearData {
       });
     }
     this.foods = new Map(raw.foods.map(r => [r[0],
-      { id: r[0], name: r[1], level: r[2], jobs: raw.jobCategories[r[3]], stats: unpack(r[4]), rates: unpack(r[5]) }]));
+      { id: r[0], name: r[1], level: r[2], jobs: raw.jobCategories[r[3]], stats: unpack(r[4]), rates: unpack(r[5]), noTc: r[6] === 1 }]));
   }
 
   caps(gear, level = gear.level) {

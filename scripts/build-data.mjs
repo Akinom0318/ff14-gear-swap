@@ -173,7 +173,8 @@ for (const g of groups.flatMap(name => upstream[`gears-${name}`])) {
 
 const foods = upstream.foods
   .filter(f => f.slot === -1 && isCombat(f.jobCategory))
-  .map(f => [f.id, tcNames.get(f.id) ?? toTw(f.name), f.level, f.jobCategory, packStats(f.stats), packStats(f.statRates)]);
+  .map(f => [f.id, tcNames.get(f.id) ?? toTw(f.name), f.level, f.jobCategory, packStats(f.stats), packStats(f.statRates),
+    tcNames.has(f.id) ? 0 : 1]);
 
 const jobCategories = upstream.jobCategories.map(c =>
   COMBAT_JOBS.reduce((mask, job, i) => c?.[job] ? mask | (1 << i) : mask, 0));
@@ -182,7 +183,7 @@ const keepStats = caps => Object.fromEntries(Object.entries(caps).filter(([k]) =
 const data = {
   gameVersion: /更新游戏数据至([\d.]+)/.exec(changelog)[1],
   tcMaxLevel: gears.reduce((max, g) => g[9] & 16 ? max : Math.max(max, g[2]), 0),
-  statKeys, sources, gears, foods, jobCategories,
+  statKeys, sources, gears, foods, jobCategories, syncLevels: upstream.syncLevels,
   levelCaps: keepStats(upstream.levelCaps),
   slotCaps: keepStats(upstream.slotCaps),
   roleCaps: keepStats(upstream.roleCaps),

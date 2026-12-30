@@ -1,6 +1,6 @@
 // Finds substitutes for chosen slots of a gearset.
 import { bestGrade, successRate, slotsOf, MATERIA_VALUES } from './game.js';
-import { Evaluator, baseStats, gearStats, syncedLevel, VECTOR_SIZE } from './calc.js';
+import { Evaluator, baseStats, gearStats, gearsetTotals, syncedLevel, VECTOR_SIZE } from './calc.js';
 
 const TIER_ORDER = { easy: 0, mid: 1, hard: 2 };
 const BEAM = 800;
@@ -27,30 +27,25 @@ export class Finder {
     this.slots = slotsOf(set.job);
     this.vectors = Object.fromEntries(this.slots.map(({ key }) => [key, this.pieceVector(set.pieces[key])]));
     // The recast limit always refers to the recommended gearset, not to the one being edited.
-    this.targetGcd = this.gcdOf(reference);
+    this.targetGcd = gearsetTotals(data, reference).gcd;
   }
 
-  pieceVector(piece, set = this.set) {
+  pieceVector(piece) {
     if (!piece) return new Array(VECTOR_SIZE).fill(0);
     const gear = this.data.gears.get(piece.id);
-    return this.evaluator.toVector(gearStats(this.data, gear, piece.materias, piece.customStats, set));
+    return this.evaluator.toVector(gearStats(this.data, gear, piece.materias, piece.customStats, this.set));
   }
 
-  gcdOf(set) {
-    const speed = this.slots.reduce((sum, { key }) => sum + this.pieceVector(set.pieces[key], set)[5],
-      this.evaluator.toVector(baseStats(set))[5]);
-    return this.evaluator.gcd(speed);
-  }
-
-  gcdAllowed(speed) {
+  gcdAllowed(speed, evaluator = this.evaluator) {
     if (this.options.gcd === 'any') return true;
-    const gcd = this.evaluator.gcd(speed);
+    const gcd = evaluator.gcd(speed);
     return this.options.gcd === 'same' ? gcd === this.targetGcd : gcd <= this.targetGcd;
   }
 
   candidates(slot, excludeId) {
-    const { minLevel, wearLevel, tcOnly } = this.options;
+    const { minLevel, tcOnly } = this.options;
     const { job } = this.evaluator;
+    const wearLevel = Math.min(this.options.wearLevel, job.maxLevel ?? 100);
     const ret = [];
     for (const gear of this.data.gears.values()) {
       if (gear.slot !== slot || gear.id === excludeId || gear.dead || gear.composite || gear.restricted || gear.custom) continue;
@@ -151,6 +146,20 @@ export class Finder {
       if (best) ret.push(best);
     }
     return ret.sort((a, b) => b.allowed - a.allowed || b.damage - a.damage).slice(0, limit);
+  }
+
+  // Every usable food with the gear unchanged, best first. Food is never synced down.
+  foods() {
+    const { data, set } = this;
+    const v = this.fixedTotal([]);
+    const ret = [];
+    for (const food of data.foods.values()) {
+      if (this.options.tcOnly && food.noTc || !data.usableBy(food, set.job)) continue;
+      const evaluator = new Evaluator(data, { ...set, food: food.id });
+      ret.push({ id: food.id, level: food.level, damage: evaluator.damageOf(v), gcd: evaluator.gcd(v[5]),
+        allowed: this.gcdAllowed(v[5], evaluator) });
+    }
+    return ret.sort((a, b) => b.allowed - a.allowed || b.damage - a.damage || b.level - a.level);
   }
 
   fixedTotal(excluded) {
