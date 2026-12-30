@@ -527,7 +527,7 @@ function rivalRow({ title, set, own, simulated, problems = [] }, base, index) {
     if (lost.length > 0) {
       notes.push(`${lost.length} 件的魔晶石在這裡無效（共 ${lost.reduce((n, { piece }) => n + piece.materias.length, 0)} 顆）`);
     }
-    const elsewhere = own && gearsetTotals(data, { ...set, ...own });
+    const elsewhere = own && gearsetTotals(data, { ...here, ...own });
     if (elsewhere && (elsewhere.damage.toFixed(2) !== totals.damage.toFixed(2) || elsewhere.gcd !== totals.gcd) &&
       (own.jobLevel !== here.jobLevel || own.syncLevel !== here.syncLevel)) {
       notes.push(`它原本是用 ${dutyName(own)} 算的，那樣是 ${elsewhere.damage.toFixed(2)}、GCD ${elsewhere.gcd.toFixed(2)}，不能直接拿來比`);
