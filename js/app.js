@@ -175,7 +175,9 @@ function useBestFood() {
 const copy = set => ({ ...set, pieces: { ...set.pieces } });
 const slotKeys = () => slotsOf(original.job).map(s => s.key).filter(key => original.pieces[key]);
 const isHard = key => !options.categories.includes(data.gears.get(original.pieces[key].id).source.category.id);
-const pieceKey = ({ id, materias, customStats = {} }) => JSON.stringify([id, materias, Object.entries(customStats).sort()]);
+// Materia of synced gear does nothing, so it does not make a piece different.
+const pieceKey = ({ id, materias, customStats = {} }) => JSON.stringify([id,
+  syncedLevel(data.gears.get(id), original) === undefined ? materias : [], Object.entries(customStats).sort()]);
 const isSwapped = key => pieceKey(current.pieces[key]) !== pieceKey(original.pieces[key]);
 
 function updateUrl() {
@@ -436,19 +438,33 @@ function materiaList(gear, piece, set = current) {
     (cost > 0 ? `<span class="detail">禁斷平均耗 ${cost} 顆</span>` : '');
 }
 
+// What was in a slot before. The same gear with other attributes or materia is not a different item, so it says what changed.
+function wasLine(key) {
+  const before = original.pieces[key];
+  const gear = data.gears.get(before.id);
+  const same = current.pieces[key].id === before.id;
+  const label = auto ? '最強配裝用' : '原本';
+  const undo = !auto ? '換回來' : same ? '改用這組' : '改用這件';
+  const button = `<button type="button" class="link" id="undo${key}" data-undo="${key}" ${busy ? 'disabled' : ''}>${undo}</button>`;
+  if (!same) return `<div class="line was">${label}：${esc(gear.name)}（${esc(gear.source.category.name)}） ${button}</div>`;
+  const [what, count, none] = gear.custom
+    ? ['同一把，改屬性', Object.keys(before.customStats ?? {}).length, '沒有設定屬性']
+    : ['同一件，改魔晶石', before.materias.length, '沒有鑲嵌'];
+  return `<div class="line"><span class="same">${what}</span></div>
+      <div class="line was">${label}：${count > 0 ? materiaList(gear, before, original) : none} ${button}</div>`;
+}
+
 function row({ key, name }, after) {
   const piece = current.pieces[key];
   const gear = data.gears.get(piece.id);
   const swapped = isSwapped(key);
-  const before = data.gears.get(original.pieces[key].id);
   return `<li class="row${swapped ? ' swapped' : ''}">
     <label class="pick"><input type="checkbox" id="pick${key}" data-pick="${key}" ${selected.has(key) ? 'checked' : ''} ${busy ? 'disabled' : ''}>
       <span class="slot">${name}</span></label>
     <div class="piece">
       <div class="line">${gearName(gear)}</div>
       <div class="line">${sourceTag(gear)}</div>
-      ${swapped ? `<div class="line was">${auto ? '最強配裝用' : '原本'}：${esc(before.name)}（${esc(before.source.category.name)}）
-        <button type="button" class="link" id="undo${key}" data-undo="${key}" ${busy ? 'disabled' : ''}>${auto ? '改用這件' : '換回來'}</button></div>` : ''}
+      ${swapped ? wasLine(key) : ''}
     </div>
     <div class="melds">${materiaList(gear, piece)}</div>
     <div class="effect">${swapped ? damageChange(after.damage, damageWithOriginal(key)) : ''}</div>

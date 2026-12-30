@@ -66,6 +66,7 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; 
 .il, .detail, .was, .hint, .label { color: var(--muted); font-size: 14px; }
 h2 .detail { font-weight: 400; }
 .tag { font-size: 14px; font-weight: 600; }
+.same { font-size: 14px; font-weight: 600; color: var(--accent); }
 .tag.easy, .chip.easy { color: var(--easy); }
 .tag.mid, .chip.mid { color: var(--mid); }
 .tag.hard, .chip.hard { color: var(--hard); }
