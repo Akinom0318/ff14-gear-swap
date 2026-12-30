@@ -24,6 +24,7 @@ let unknown = [];
 let selected = new Set();
 let open;       // slot whose alternatives are shown, or FOOD
 let alternatives;
+let foodPicked = false; // a food chosen by hand is kept, otherwise the best one is used
 let busy = false;
 let moreOpen = false;
 let notice = '';
@@ -122,6 +123,8 @@ function load(code, resultCode) {
   const gears = Object.values(original.pieces).map(p => data.gears.get(p.id));
   options.minLevel = defaultMinLevel();
   options.tcOnly = gears.every(g => !g.noTc);
+  foodPicked = resultCode !== undefined && current.food !== bestFood();
+  useBestFood();
   selected = new Set(slotKeys().filter(isHard));
   open = alternatives = undefined;
   notice = '';
@@ -131,6 +134,20 @@ function load(code, resultCode) {
 
 const defaultMinLevel = () => Math.max(1, Math.min(original.syncLevel ?? Infinity,
   ...Object.values(original.pieces).map(p => data.gears.get(p.id).level)) - LEVEL_MARGIN);
+const rankFoods = () => new Finder(data, current, options, original).foods();
+
+// The current food stays when it is as good as the best one, or when no food fits.
+function bestFood() {
+  const foods = rankFoods();
+  const [best] = foods;
+  const now = foods.find(f => f.id === current.food);
+  return best?.allowed && !(now?.allowed && best.damage <= now.damage * 1.00005) ? best.id : current.food;
+}
+
+function useBestFood() {
+  if (!foodPicked) current.food = bestFood();
+}
+
 const copy = set => ({ ...set, pieces: { ...set.pieces } });
 const slotKeys = () => slotsOf(original.job).map(s => s.key).filter(key => original.pieces[key]);
 const isHard = key => !options.categories.includes(data.gears.get(original.pieces[key].id).source.category.id);
@@ -157,6 +174,7 @@ async function solve() {
       if (meter) meter.value = progress;
     });
     current = { ...current, pieces: { ...current.pieces, ...pieces } };
+    useBestFood();
     const messages = [];
     if (skipped.length > 0) {
       const names = skipped.map(key => slotsOf(original.job).find(s => s.key === key).name).join('、');
@@ -212,6 +230,7 @@ function setPiece(key, piece) {
     notice = '這枚戒指只能裝備一個，另一枚戒指也一起換回原本的。';
   }
   current = { ...current, pieces };
+  useBestFood();
   open = alternatives = undefined;
   updateUrl();
   render();
@@ -219,6 +238,7 @@ function setPiece(key, piece) {
 
 function setFood(id) {
   current = { ...current, food: id };
+  foodPicked = id !== bestFood();
   notice = '';
   open = alternatives = undefined;
   updateUrl();
@@ -229,7 +249,6 @@ function setSyncLevel(level) {
   original.syncLevel = level;
   current.syncLevel = level;
   options.minLevel = Math.min(options.minLevel, defaultMinLevel());
-  updateUrl();
 }
 
 async function copyLink(button) {
@@ -338,7 +357,7 @@ function foodName(food) {
 }
 
 function foodRow(after) {
-  const foods = new Finder(data, current, options, original).foods();
+  const foods = rankFoods();
   const [best] = foods;
   const { stats } = gearsetTotals(data, { ...current, food: undefined });
   const food = data.foods.get(current.food);
@@ -492,6 +511,8 @@ app.addEventListener('change', event => {
   else if (id === 'clan') options.clan = original.clan = current.clan = Number(value);
   else if (id === 'tcOnly') options.tcOnly = checked;
   storeOptions();
+  useBestFood();
+  updateUrl();
   if (open === undefined) render();
   else refreshAlternatives();
 });
