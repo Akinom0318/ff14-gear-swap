@@ -1,0 +1,13 @@
+{
+  "name": "ff14-gear-swap",
+  "version": "1.0.0",
+  "private": true,
+  "type": "module",
+  "license": "MIT",
+  "scripts": {
+    "data": "node scripts/build-data.mjs"
+  },
+  "devDependencies": {
+    "opencc-js": "^1.4.2"
+  }
+}

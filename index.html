@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="zh-Hant-TW">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>FF14 替代裝查詢</title>
+<meta name="description" content="貼上 FF14 推薦配裝連結，把零式、絕境、肝武換成好取得的裝備，並算出傷害差多少。">
+<meta property="og:title" content="FF14 替代裝查詢">
+<meta property="og:description" content="推薦配裝太難刷？貼上連結，換成好取得的裝備，並算出傷害差多少。">
+<meta name="color-scheme" content="light dark">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%230f5f78'/%3E%3Cpath d='M8 12h13l-4-4M24 20H11l4 4' fill='none' stroke='%23fff' stroke-width='3' stroke-linecap='round' stroke-linejoin='round'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<header class="top">
+  <h1>FF14 替代裝查詢</h1>
+  <p>推薦配裝裡有刷不到的裝備？貼上連結，換成好取得的，並看傷害差多少。</p>
+</header>
+<main>
+  <form id="load" class="load">
+    <label for="link">Asvel 配裝器的分享連結</label>
+    <div class="load-line">
+      <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://asvel.github.io/ffxiv-gearing/?…" aria-describedby="load-message">
+      <button type="submit" class="primary">讀取配裝</button>
+      <button type="button" id="example">看範例</button>
+    </div>
+    <p id="load-message" class="message" role="alert"></p>
+  </form>
+  <div id="app" hidden></div>
+</main>
+<footer>
+  <p>傷害差距是紙面的每威力傷害期望，不含技能循環。取得難度依整理資料分類，各伺服器版本可能不同，請以遊戲內為準。</p>
+  <p>計算公式、裝備來源與分享格式來自 <a href="https://github.com/Asvel/ffxiv-gearing">Asvel／ffxiv-gearing</a>（MIT）；繁中名稱來自 <a href="https://github.com/thewakingsands/ffxiv-datamining-tc">ffxiv-datamining-tc</a>。</p>
+  <p>FINAL FANTASY XIV © SQUARE ENIX CO., LTD. 本站為玩家自製，與官方無關。</p>
+</footer>
+<div id="bar" class="bar" hidden></div>
+<noscript>這個網站需要開啟 JavaScript。</noscript>
+<script type="module" src="js/app.js"></script>
+</body>
+</html>
