@@ -4,7 +4,7 @@ import { GearData, floor, gearsetTotals, syncedLevel } from './calc.js';
 import { extractCode, ShareError } from './share.js';
 import { gearsetFromCode, codeFromGearset } from './gearset.js';
 import { Finder, overmeldCost } from './search.js';
-import { readPasted, relicPieces } from './compare.js';
+import { dutyLevel, isBisText, readPasted, relicPieces } from './compare.js';
 
 const EXAMPLE = '17i3Geo9w2PHWDIthhk5fCv1B6pMv5qNY0SiP9vzdXTKW';
 const ASVEL = 'https://asvel.github.io/ffxiv-gearing/?';
@@ -24,6 +24,7 @@ let data;
 let original;   // the recommended gearset, never changed
 let current;    // the gearset being edited
 let unknown = [];
+let origin = '';  // how the original was made, when it did not come from a share link
 let selected = new Set();
 let open;       // slot whose alternatives are shown, or FOOD
 let alternatives;
@@ -105,12 +106,14 @@ function ask(message, onProgress) {
 
 // --- loading --------------------------------------------------------------------------------------------------------
 
-function load(code, resultCode) {
-  const loaded = gearsetFromCode(data, code);
+const load = (code, resultCode) => show(gearsetFromCode(data, code), resultCode);
+
+function show(loaded, resultCode) {
   cancel();
   busy = false;
   original = { ...loaded.set, clan: options.clan };
   unknown = loaded.unknown;
+  origin = '';
   current = copy(original);
   if (resultCode) {
     try {
@@ -252,6 +255,11 @@ function setFood(id) {
   render();
 }
 
+function setJobLevel(level) {
+  original.jobLevel = current.jobLevel = level;
+  setSyncLevel(data.syncLevels[level].includes(original.syncLevel) ? original.syncLevel : undefined);
+}
+
 function setSyncLevel(level) {
   original.syncLevel = level;
   current.syncLevel = level;
@@ -281,38 +289,39 @@ function pushRival(rival) {
   rivalText = '';
 }
 
-// Those links hold no gear, so the gearset is worked out here from the same settings.
-async function simulate({ job, jobLevel, syncLevel, clan, gcd }) {
-  const own = { jobLevel, syncLevel, clan };
+// Links of the automatic gearing site hold no gear, so the gearset is worked out here from the same settings.
+async function solveSettings({ job, jobLevel, syncLevel, clan, gcd }, relic, onProgress) {
   const limit = Math.min(syncLevel ?? SYNC_LEVEL_OF_JOB_LEVEL[jobLevel], data.tcMaxLevel);
   const search = { categories: CATEGORIES.map(c => c.id), meld: 'full', gcd: gcd ? 'keep' : 'any', targetGcd: gcd,
     minLevel: Math.max(1, limit - SIMULATION_RANGE), wearLevel: Math.max(options.wearLevel, jobLevel), tcOnly: true };
-  const relic = relicPieces(data, original, job);
   const keys = slotsOf(job).map(s => s.key).filter(key => !relic[key]);
-  let set = { job, ...own, food: current.food, pieces: relic };
-  const useFood = () => {
+  let set = { job, jobLevel, syncLevel, clan, food: undefined, pieces: relic };
+  let met;
+  // The best food depends on the gear and the other way around.
+  for (let round = 0; round < 2; round++) {
+    const result = await ask({ type: 'solve', keys, set, options: search, reference: set }, p => onProgress((round + p) / 2));
+    const { food } = set;
+    set = { ...set, pieces: { ...relic, ...result.pieces } };
+    met = result.gcdMet;
     const [best] = new Finder(data, set, search).foods();
-    if (best) set = { ...set, food: best.id };
-  };
+    if (best) set.food = best.id;
+    if (set.food === food) break;
+  }
+  return { set, problems: met ? [] : [`湊不到 GCD ${gcd}`] };
+}
+
+async function simulate(settings) {
+  const { jobLevel, syncLevel, clan } = settings;
   busy = true;
   notice = '正在依連結的設定模擬配裝…';
   open = alternatives = undefined;
   render();
   try {
-    let met;
-    // The best food depends on the gear and the other way around.
-    for (let round = 0; round < 2; round++) {
-      const result = await ask({ type: 'solve', keys, set, options: search, reference: set }, progress => {
-        const meter = $('progress');
-        if (meter) meter.value = (round + progress) / 2;
-      });
-      set = { ...set, pieces: { ...relic, ...result.pieces } };
-      met = result.gcdMet;
-      const { food } = set;
-      useFood();
-      if (set.food === food) break;
-    }
-    pushRival({ title: '模擬的自動配裝', set, own, simulated: true, problems: met ? [] : [`湊不到 GCD ${gcd}`] });
+    const { set, problems } = await solveSettings(settings, relicPieces(data, original, settings.job), progress => {
+      const meter = $('progress');
+      if (meter) meter.value = progress;
+    });
+    pushRival({ title: '模擬的自動配裝', set, own: { jobLevel, syncLevel, clan }, simulated: true, problems });
     notice = '';
   } catch (error) {
     if (error.name === 'AbortError') return;
@@ -475,6 +484,8 @@ function dutySettings(disabled) {
   const levels = [...new Set([...data.syncLevels[jobLevel], ...(syncLevel ? [syncLevel] : [])])].sort((a, b) => b - a);
   const none = jobLevel === 100 ? '沒有同步' : `沒有另外設定（最高 il${limit}）`;
   return `<div class="more duty">
+      <label class="field">副本等級<select id="jobLevel" ${disabled}>${JOB_LEVELS.map(l =>
+        `<option ${l === jobLevel ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field">你的角色等級<select id="wearLevel" ${disabled}>${JOB_LEVELS.map(l =>
         `<option ${l === options.wearLevel ? 'selected' : ''}>${l}</option>`).join('')}</select></label>
       <label class="field">副本同步裝等<select id="syncLevel" ${disabled}><option value="">${none}</option>${levels.map(l =>
@@ -565,7 +576,7 @@ function comparison(before, changed) {
       <ul id="rival-help" class="detail">
         <li>Asvel 或本站的分享連結。</li>
         <li>自動配裝網站 bis.xivtc.com：在它的頁面全選、複製，再貼上，就會讀出整套裝備和魔晶石。</li>
-        <li>只貼它的網址也可以，但網址裡沒有裝備，會由本站依同樣的設定模擬一套，大約要 5～15 秒。</li>
+        <li>只貼它的網址也可以，但網址裡沒有裝備，會由本站依同樣的設定模擬一套，最多約 15 秒。</li>
       </ul>
     </form>
   </section>`;
@@ -620,7 +631,8 @@ function render() {
     ${settings()}
     <section class="set" aria-labelledby="set-title">
       <h2 id="set-title">${job.name} <span class="detail">${original.jobLevel} 級${sync}，平均 il${after.level}</span></h2>
-      ${unknown.length > 0 ? `<p class="message">有 ${unknown.length} 件裝備不在資料裡，已略過（編號 ${unknown.map(esc).join('、')}）。</p>` : ''}
+      ${unknown.length > 0 ? `<p class="message">有 ${unknown.length} 件裝備不在資料裡，已略過（${unknown.map(esc).join('、')}）。</p>` : ''}
+      ${origin ? `<p class="hint">${esc(origin)}</p>` : ''}
       <ul class="rows">${slotsOf(original.job).filter(s => original.pieces[s.key]).map(s => row(s, after)).join('')}${foodRow(after)}</ul>
       ${changed ? '<p class="hint note">每格的傷害增減，是只把那一格換回原本時的差距；各格相加不一定等於總差距。</p>' : ''}
       ${statsTable(before, after)}
@@ -682,6 +694,7 @@ app.addEventListener('change', event => {
   } else if (name === 'meld' || name === 'gcd') options[name] = value;
   else if (id === 'minLevel') options.minLevel = Math.max(1, Math.floor(Number(value)) || 1);
   else if (id === 'wearLevel') options.wearLevel = Number(value);
+  else if (id === 'jobLevel') setJobLevel(Number(value));
   else if (id === 'syncLevel') setSyncLevel(Number(value) || undefined);
   else if (id === 'clan') options.clan = original.clan = current.clan = Number(value);
   else if (id === 'tcOnly') options.tcOnly = checked;
@@ -712,20 +725,62 @@ bar.addEventListener('click', event => {
   if (event.target.id === 'copy') copyLink(event.target);
 });
 
-function submit(text) {
+let submission = 0;
+
+async function submit(text) {
+  const id = ++submission;
   const message = $('load-message');
+  const status = $('load-status');
   message.textContent = '';
+  status.hidden = true;
   try {
-    load(extractCode(text));
+    const own = new URLSearchParams(text.trim().slice(text.indexOf('?') + 1));
+    if (own.has('s')) load(extractCode(own.get('s')), own.get('r') ?? undefined);
+    else if (isBisText(text) || /[^\x00-\x7f]/.test(text)) await start(readPasted(data, text, original?.job), status);
+    else load(extractCode(text));
   } catch (error) {
+    if (error.name === 'AbortError') return;
     if (!(error instanceof ShareError)) console.error(error);
     message.textContent = error instanceof ShareError ? error.message : '讀取這條連結時出錯了，請確認連結有完整複製。';
+  } finally {
+    if (id === submission) status.hidden = true;
   }
+}
+
+// Starts from an automatic gearset instead of a recommended one, rated in the duty that its item level sync belongs to.
+async function start({ settings, set, own, unknown: missing = [] }, status) {
+  const wanted = settings ?? own ?? { jobLevel: 100, syncLevel: set.syncLevel };
+  const duty = { jobLevel: dutyLevel(data, wanted), syncLevel: wanted.syncLevel, clan: options.clan };
+  const notes = [];
+  if (settings) {
+    cancel();
+    busy = false;
+    if (original) render();
+    const meter = status.querySelector('progress');
+    meter.value = 0;
+    status.hidden = false;
+    const result = await solveSettings({ ...settings, ...duty }, {}, progress => { meter.value = progress; });
+    set = result.set;
+    notes.push('網址裡沒有裝備，這套是本站依同樣的設定模擬的。', ...result.problems.map(p => `${p}。`));
+  }
+  show({ set: { ...set, ...duty }, unknown: missing });
+  const absent = slotsOf(set.job).filter(s => !set.pieces[s.key]).map(s => s.name);
+  if (absent.length > 0) notes.push(`沒有讀到${absent.join('、')}，這些部位沒有列出，傷害會偏低。`);
+  if ((settings ?? own) && duty.jobLevel !== wanted.jobLevel) {
+    notes.push(`同步 il${duty.syncLevel} 是 ${duty.jobLevel} 級副本，已改用 ${duty.jobLevel} 級計算（原本設定 ${wanted.jobLevel} 級）。`);
+  }
+  origin = notes.join('');
+  render();
 }
 
 $('load').addEventListener('submit', event => {
   event.preventDefault();
   ready.then(() => submit($('link').value));
+});
+$('link').addEventListener('keydown', event => {
+  if (event.key !== 'Enter' || event.shiftKey || event.isComposing) return;
+  event.preventDefault();
+  $('load').requestSubmit();
 });
 $('example').addEventListener('click', () => {
   $('link').value = `https://asvel.github.io/ffxiv-gearing/ew/?${EXAMPLE}`;

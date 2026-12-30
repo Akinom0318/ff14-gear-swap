@@ -10,6 +10,14 @@ const WEAPON_SLOTS = [1, 13];
 const BONUS = /(暴擊?|直擊?|信念|信仰|詠[唱速度]*|技[能速度]*|堅韌?)\s*\+\s*(\d+)(?:\s*[×x*]\s*(\d))?/g;
 const STAT_LABELS = { 暴: 'CRT', 直: 'DHT', 詠: 'SPS', 技: 'SKS', 堅: 'TEN', 信念: 'DET', 信仰: 'PIE' };
 
+// Links of that site ask for the character level, so a level 90 duty often comes with level 100.
+export function dutyLevel(data, { jobLevel, syncLevel }) {
+  if (syncLevel === undefined || data.syncLevels[jobLevel].includes(syncLevel)) return jobLevel;
+  return JOB_LEVELS.filter(l => l < jobLevel && data.syncLevels[l].includes(syncLevel)).pop() ?? jobLevel;
+}
+
+export const isBisText = text => BIS_LINK.test(text);
+
 const normalize = text => text.normalize('NFKC').replace(/[・‧•]/g, '·');
 
 // Returns { set, own, unknown } for a gearset, or { settings } for a link that only holds settings.
@@ -72,6 +80,8 @@ function readGearText(data, text, defaultJob) {
   const duty = source.match(/角色\s*(\d+)\s*級(?:\s*·\s*裝等同步\s*il?(\d+))?/);
   const jobLevel = Number(duty?.[1]);
   const syncLevel = Number(duty?.[2]) || undefined;
+  const shown = syncLevel ?? Number(source.match(/↓\s*il?(\d+)/)?.[1]);
+  if (data.levelIndex.has(shown)) set.syncLevel = shown;
   const known = JOB_LEVELS.includes(jobLevel) && (syncLevel === undefined || data.levelIndex.has(syncLevel));
   return { set, unknown, own: known ? { jobLevel, syncLevel } : undefined };
 }

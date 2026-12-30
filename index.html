@@ -18,12 +18,14 @@
 </header>
 <main>
   <form id="load" class="load">
-    <label for="link">Asvel 配裝器的分享連結</label>
+    <label for="link">推薦配裝</label>
     <div class="load-line">
-      <input id="link" type="text" autocomplete="off" spellcheck="false" placeholder="https://asvel.github.io/ffxiv-gearing/?…" aria-describedby="load-message">
+      <textarea id="link" rows="1" autocomplete="off" spellcheck="false" placeholder="https://asvel.github.io/ffxiv-gearing/?…" aria-describedby="load-help load-message"></textarea>
       <button type="submit" class="primary">讀取配裝</button>
       <button type="button" id="example">看範例</button>
     </div>
+    <p id="load-help" class="detail">可以貼 Asvel 配裝器的分享連結，或自動配裝網站 bis.xivtc.com 的網址、整頁複製的文字。</p>
+    <p id="load-status" role="status" hidden>正在依網址的設定模擬配裝，最多約 15 秒… <progress max="1" value="0" aria-label="模擬進度"></progress></p>
     <p id="load-message" class="message" role="alert"></p>
   </form>
   <div id="app" hidden></div>

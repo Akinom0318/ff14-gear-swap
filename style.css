@@ -38,7 +38,8 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; 
 
 .load label { font-weight: 600; }
 .load-line { display: flex; gap: 8px; margin-top: 6px; }
-.load-line input { flex: 1; min-width: 0; }
+.load-line textarea { flex: 1; min-width: 0; resize: vertical; }
+#load-help { margin: 6px 0 0; }
 .message { margin: 8px 0; color: var(--hard); }
 .message:empty { display: none; }
 
@@ -143,7 +144,7 @@ progress { width: 160px; accent-color: var(--accent); }
   h1 { font-size: 24px; }
   .top, main, footer { padding-left: 16px; padding-right: 16px; }
   .load-line { flex-wrap: wrap; }
-  .load-line input { flex-basis: 100%; }
+  .load-line textarea { flex-basis: 100%; }
   .row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px; }
   .row > .piece, .row > .melds, .row > .effect { grid-column: 1 / -1; }
   .row > .effect:empty { display: none; }
