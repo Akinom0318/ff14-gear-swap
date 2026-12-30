@@ -19,7 +19,7 @@ body {
 h1 { margin: 0; font-size: 28px; line-height: 1.3; }
 h2 { margin: 0 0 12px; font-size: 20px; line-height: 1.4; }
 .top p { margin: 4px 0 20px; color: var(--muted); }
-button, .button, input, select { font: inherit; color: inherit; }
+button, .button, input, select, textarea { font: inherit; color: inherit; }
 button, .button {
   display: inline-block; padding: 7px 14px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
   text-decoration: none; white-space: nowrap; cursor: pointer;
@@ -31,7 +31,7 @@ button:disabled { opacity: .5; cursor: default; }
 a { color: var(--accent); }
 .button { color: inherit; }
 :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
-input[type=text], input[type=number], select {
+input[type=text], input[type=number], select, textarea {
   padding: 7px 10px; border: 1px solid var(--line); border-radius: 6px; background: var(--surface);
 }
 input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; accent-color: var(--accent); flex: none; }
@@ -91,6 +91,20 @@ p.alts { margin-top: 8px; }
 .stats dd { margin: 0; font-weight: 600; }
 .stats dd span { font-size: 14px; font-weight: 400; }
 
+.compare { margin-top: 28px; }
+.rival { display: grid; grid-template-columns: minmax(0, 1fr) 150px 190px; gap: 4px 16px; padding: 10px 16px; }
+.rival + .rival { border-top: 1px solid var(--line); }
+.rival details { grid-column: 1 / -1; }
+.rival ul { list-style: none; margin: 6px 0 0; padding: 0; }
+.rival li {
+  display: grid; grid-template-columns: 60px minmax(0, 1fr) minmax(0, 300px); gap: 0 16px; align-items: center; padding: 6px 0;
+  border-top: 1px solid var(--line);
+}
+#rival-form { margin-top: 14px; }
+#rival-form label { font-weight: 600; }
+#rival-form textarea { display: block; width: 100%; margin: 6px 0 8px; resize: vertical; }
+#rival-help { margin: 8px 0 0; padding-left: 20px; }
+
 .settings { padding-bottom: 8px; }
 .hint { margin: -8px 0 12px; }
 fieldset { margin: 0; padding: 0; border: 0; min-width: 0; }
@@ -99,7 +113,9 @@ legend { padding: 0; font-weight: 600; }
 .tier legend { float: left; }
 .choices { display: flex; flex-wrap: wrap; gap: 6px 18px; }
 .choices label, .check { display: inline-flex; align-items: center; gap: 7px; cursor: pointer; }
-.more-box { border-top: 1px solid var(--line); padding-top: 10px; }
+.box { border-top: 1px solid var(--line); padding: 10px 0; }
+#sync-rules p, #sync-rules ol, #sync-rules ul { max-width: 68ch; margin: 8px 0; }
+#sync-rules ol, #sync-rules ul { padding-left: 24px; }
 summary { width: fit-content; color: var(--accent); cursor: pointer; }
 .more { display: flex; flex-wrap: wrap; gap: 18px 32px; padding-top: 14px; }
 .duty { padding: 10px 0 14px; border-top: 1px solid var(--line); }
@@ -137,6 +153,10 @@ progress { width: 160px; accent-color: var(--accent); }
   .alts > .detail, p.alts { padding-left: 0; }
   .alts .piece, .alts .melds { grid-column: 1 / -1; }
   .alts .effect { flex-direction: row; gap: 12px; align-items: baseline; }
+  .rival { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding: 12px; }
+  .rival > .piece { grid-column: 1 / -1; }
+  .rival li { grid-template-columns: 48px minmax(0, 1fr); }
+  .rival li > .melds { grid-column: 2; }
   .tier { grid-template-columns: 1fr; gap: 4px; }
   .bar { flex-wrap: wrap; padding-left: 16px; padding-right: 16px; }
   .notice { flex-basis: 100%; order: 3; }

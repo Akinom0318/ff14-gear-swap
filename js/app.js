@@ -4,6 +4,7 @@ import { GearData, floor, gearsetTotals, syncedLevel } from './calc.js';
 import { extractCode, ShareError } from './share.js';
 import { gearsetFromCode, codeFromGearset } from './gearset.js';
 import { Finder, overmeldCost } from './search.js';
+import { readPasted, relicPieces } from './compare.js';
 
 const EXAMPLE = '17i3Geo9w2PHWDIthhk5fCv1B6pMv5qNY0SiP9vzdXTKW';
 const ASVEL = 'https://asvel.github.io/ffxiv-gearing/?';
@@ -11,6 +12,8 @@ const STORAGE_KEY = 'ff14-gear-swap.options';
 const LEVEL_MARGIN = 30;
 const FOOD = 'food';
 const FOOD_LIMIT = 10;
+const RIVAL_LIMIT = 4;
+const SIMULATION_RANGE = 65; // item levels below the limit that are still worth trying
 
 const $ = id => document.getElementById(id);
 const app = $('app');
@@ -26,7 +29,10 @@ let open;       // slot whose alternatives are shown, or FOOD
 let alternatives;
 let foodPicked = false; // a food chosen by hand is kept, otherwise the best one is used
 let busy = false;
-let moreOpen = false;
+let rivals = [];    // pasted gearsets to compare with: { title, set, own, problems, simulated }
+let rivalText = '';
+let rivalMessage = '';
+const openDetails = new Set();
 let notice = '';
 const options = { categories: CATEGORIES.filter(c => c.on).map(c => c.id), meld: 'none', gcd: 'keep', clan: 0,
   minLevel: 1, wearLevel: 100, tcOnly: true, ...storedOptions() };
@@ -127,7 +133,8 @@ function load(code, resultCode) {
   useBestFood();
   selected = new Set(slotKeys().filter(isHard));
   open = alternatives = undefined;
-  notice = '';
+  notice = rivalMessage = '';
+  rivals = [];
   updateUrl();
   render();
 }
@@ -251,6 +258,72 @@ function setSyncLevel(level) {
   options.minLevel = Math.min(options.minLevel, defaultMinLevel());
 }
 
+async function addRival() {
+  rivalMessage = '';
+  try {
+    const { settings, set, own, unknown: missing } = readPasted(data, rivalText, original.job);
+    if (settings) {
+      await simulate(settings);
+      return;
+    }
+    const problems = [];
+    if (missing.length > 0) problems.push(`有 ${missing.length} 件認不出來，沒有算進去`);
+    pushRival({ title: '貼上的配裝', set, own, problems });
+  } catch (error) {
+    if (!(error instanceof ShareError)) console.error(error);
+    rivalMessage = error instanceof ShareError ? error.message : '讀取時出錯了，請確認內容有完整複製。';
+  }
+  render();
+}
+
+function pushRival(rival) {
+  rivals = [...rivals, rival].slice(-RIVAL_LIMIT);
+  rivalText = '';
+}
+
+// Those links hold no gear, so the gearset is worked out here from the same settings.
+async function simulate({ job, jobLevel, syncLevel, clan, gcd }) {
+  const own = { jobLevel, syncLevel, clan };
+  const limit = Math.min(syncLevel ?? SYNC_LEVEL_OF_JOB_LEVEL[jobLevel], data.tcMaxLevel);
+  const search = { categories: CATEGORIES.map(c => c.id), meld: 'full', gcd: gcd ? 'keep' : 'any', targetGcd: gcd,
+    minLevel: Math.max(1, limit - SIMULATION_RANGE), wearLevel: Math.max(options.wearLevel, jobLevel), tcOnly: true };
+  const relic = relicPieces(data, original, job);
+  const keys = slotsOf(job).map(s => s.key).filter(key => !relic[key]);
+  let set = { job, ...own, food: current.food, pieces: relic };
+  const useFood = () => {
+    const [best] = new Finder(data, set, search).foods();
+    if (best) set = { ...set, food: best.id };
+  };
+  busy = true;
+  notice = '正在依連結的設定模擬配裝…';
+  open = alternatives = undefined;
+  render();
+  try {
+    let met;
+    // The best food depends on the gear and the other way around.
+    for (let round = 0; round < 2; round++) {
+      const result = await ask({ type: 'solve', keys, set, options: search, reference: set }, progress => {
+        const meter = $('progress');
+        if (meter) meter.value = (round + progress) / 2;
+      });
+      set = { ...set, pieces: { ...relic, ...result.pieces } };
+      met = result.gcdMet;
+      const { food } = set;
+      useFood();
+      if (set.food === food) break;
+    }
+    pushRival({ title: '模擬的自動配裝', set, own, simulated: true, problems: met ? [] : [`湊不到 GCD ${gcd}`] });
+    notice = '';
+  } catch (error) {
+    if (error.name === 'AbortError') return;
+    console.error(error);
+    notice = '';
+    rivalMessage = '模擬時出錯了，請重新整理後再試一次。';
+  }
+  busy = false;
+  render();
+}
+
 async function copyLink(button) {
   const label = button.textContent;
   try {
@@ -294,13 +367,20 @@ function gearName(gear) {
     (gear.noTc ? '<span class="tag plain">繁中服尚無</span>' : '');
 }
 
-function materiaList(gear, piece) {
+// Says which of the two sync rules applies, because the second one also affects gear below the item level limit.
+function syncReason(gear, synced, { jobLevel, syncLevel }) {
+  if (gear.level > (syncLevel ?? Infinity)) return `裝等超過上限，壓到 il${synced}，魔晶石無效`;
+  if (gear.equipLevel <= jobLevel) return `同步到 il${synced}，魔晶石無效`;
+  return `${gear.equipLevel} 級裝備，${synced < gear.level ? `壓到 il${synced}` : '屬性不變'}，魔晶石無效`;
+}
+
+function materiaList(gear, piece, set = current) {
   if (piece.customStats) {
     return `<span class="materias">${Object.entries(piece.customStats)
       .map(([stat, value]) => `<span class="custom">${STAT_NAMES[stat]} ${value}</span>`).join('')}</span>`;
   }
-  const synced = syncedLevel(gear, current);
-  if (synced !== undefined) return `<span class="detail">同步到 il${synced}，魔晶石無效</span>`;
+  const synced = syncedLevel(gear, set);
+  if (synced !== undefined) return `<span class="detail">${syncReason(gear, synced, set)}</span>`;
   if (piece.materias.length === 0) return '';
   const cost = overmeldCost(gear, piece.materias);
   return `<span class="materias">${piece.materias.map((m, i) => m
@@ -400,7 +480,95 @@ function dutySettings(disabled) {
       <label class="field">副本同步裝等<select id="syncLevel" ${disabled}><option value="">${none}</option>${levels.map(l =>
         `<option value="${l}" ${l === syncLevel ? 'selected' : ''}>il${l}</option>`).join('')}</select></label>
       <p class="hint">這套配裝是打 ${jobLevel} 級副本用的。裝等超過上限的裝備也會一起比較，屬性壓到上限，魔晶石失效。</p>
-    </div>`;
+    </div>
+    ${syncRules()}`;
+}
+
+function syncRules() {
+  const { jobLevel, syncLevel } = original;
+  if (jobLevel === 100 && !syncLevel) return '';
+  const limit = SYNC_LEVEL_OF_JOB_LEVEL[jobLevel];
+  const rules = [];
+  if (syncLevel) rules.push(`<strong>裝等超過 il${syncLevel}</strong>：壓到 il${syncLevel}，魔晶石無效。`);
+  if (jobLevel < 100) {
+    rules.push(`<strong>要 ${jobLevel + 1} 級以上才能穿</strong>：壓到 il${limit}，魔晶石無效。裝等本來就沒超過 il${limit} 的，屬性不變，但魔晶石還是無效。`);
+  }
+  rules.push('<strong>都不是</strong>：屬性不變，魔晶石有效。');
+  return `<details class="box" id="sync-rules" ${openDetails.has('sync-rules') ? 'open' : ''}><summary>同步怎麼算？</summary>
+    <p>進副本後，角色會被當成副本的等級（這裡是 ${jobLevel} 級）。你還是可以穿更高等的裝備，但每一件會照順序檢查，符合哪一條就停在哪一條：</p>
+    <ol>${rules.map(r => `<li>${r}</li>`).join('')}</ol>
+    <ul>
+      <li>「壓到」是每種屬性分開看上限：超過的降到上限，沒超過的保留。所以高等裝備比較低的副屬性常常不會少。</li>
+      <li>只會往下壓。比上限弱的裝備不會變強。</li>
+      <li>食物當作不受影響來算，這點沒有找到官方說明。</li>
+    </ul>
+    <p class="detail">規則整理自灰機 wiki「品級同步」和 <a href="https://github.com/Asvel/ffxiv-gearing/issues/29" target="_blank" rel="noopener">Asvel 作者的說明</a>，都是玩家整理，不是官方資料。</p>
+  </details>`;
+}
+
+// --- comparison with other gearsets ---
+
+const dutyName = ({ jobLevel, syncLevel }) => `${jobLevel} 級${syncLevel ? `、同步 il${syncLevel}` : ''}`;
+// The same gear, rated in the duty of the recommended gearset.
+const inDuty = set => ({ ...set, jobLevel: original.jobLevel, syncLevel: original.syncLevel, clan: options.clan });
+
+function rivalRow({ title, set, own, simulated, problems = [] }, base, index) {
+  const here = inDuty(set);
+  const totals = gearsetTotals(data, here);
+  const notes = [...problems];
+  const pieces = slotsOf(set.job).filter(s => here.pieces[s.key])
+    .map(({ key, name }) => ({ name, piece: here.pieces[key], gear: data.gears.get(here.pieces[key].id) }));
+  const lost = pieces.filter(({ gear, piece }) => piece.materias.length > 0 && syncedLevel(gear, here) !== undefined);
+  if (index !== undefined) {
+    if (set.job !== original.job) notes.push(`職業是${JOBS[set.job].name}，和這套的${JOBS[original.job].name}不同`);
+    const absent = slotsOf(set.job).filter(s => !set.pieces[s.key]);
+    if (absent.length > 0) notes.push(`缺少${absent.map(s => s.name).join('、')}，數字會偏低`);
+    if (!set.food) notes.push('沒有食物');
+    if (lost.length > 0) {
+      notes.push(`${lost.length} 件的魔晶石在這裡無效（共 ${lost.reduce((n, { piece }) => n + piece.materias.length, 0)} 顆）`);
+    }
+    const elsewhere = own && gearsetTotals(data, { ...set, ...own });
+    if (elsewhere && (elsewhere.damage.toFixed(2) !== totals.damage.toFixed(2) || elsewhere.gcd !== totals.gcd) &&
+      (own.jobLevel !== here.jobLevel || own.syncLevel !== here.syncLevel)) {
+      notes.push(`它原本是用 ${dutyName(own)} 算的，那樣是 ${elsewhere.damage.toFixed(2)}、GCD ${elsewhere.gcd.toFixed(2)}，不能直接拿來比`);
+    }
+    if (simulated) notes.push('由本站依連結的設定算出，和那個網站的結果可能略有不同');
+  }
+  const perGcd = totals.damage / totals.gcd / (base.damage / base.gcd);
+  return `<li class="rival">
+    <div class="piece"><div class="line"><span class="name">${title}</span>${index === undefined ? ''
+      : `<button type="button" class="link" id="drop${index}" data-drop="${index}" ${busy ? 'disabled' : ''}>移除</button>`}</div>
+      ${notes.map(n => `<div class="was">${esc(n)}</div>`).join('')}</div>
+    <div><strong>${totals.damage.toFixed(2)}</strong>${totals.damage === base.damage ? '' : `<div>${damageChange(totals.damage, base.damage)}</div>`}</div>
+    <div>GCD ${totals.gcd.toFixed(2)}${totals.gcd === base.gcd ? '' : `<div class="detail">算入 GCD 約 ${percent(perGcd, 1)}</div>`}</div>
+    ${index === undefined ? '' : `<details id="rival${index}" ${openDetails.has(`rival${index}`) ? 'open' : ''}><summary>看裝備</summary><ul>${
+      pieces.map(({ name, piece, gear }) => `<li><span class="slot">${name}</span>
+        <div class="piece"><div class="line">${gearName(gear)}</div><div class="line">${sourceTag(gear)}</div></div>
+        <div class="melds">${materiaList(gear, piece, here)}</div></li>`).join('')}${set.food
+        ? `<li><span class="slot">食物</span><div class="line">${foodName(data.foods.get(set.food))}</div></li>` : ''}</ul></details>`}
+  </li>`;
+}
+
+function comparison(before, changed) {
+  const disabled = busy ? 'disabled' : '';
+  return `<section class="compare" aria-labelledby="compare-title">
+    <h2 id="compare-title">和其他配裝比較</h2>
+    <p class="hint">全部用同一個條件算：${dutyName(original)}。</p>
+    <ul class="rows">${rivalRow({ title: '推薦配裝（原本）', set: original }, before)}${
+      changed ? rivalRow({ title: '你現在這套', set: current }, before) : ''}${
+      rivals.map((r, i) => rivalRow(r, before, i)).join('')}</ul>
+    <form id="rival-form">
+      <label for="rival-text">貼上另一套配裝</label>
+      <textarea id="rival-text" rows="3" spellcheck="false" aria-describedby="rival-help rival-message" ${disabled}>${esc(rivalText)}</textarea>
+      <button type="submit" ${disabled}>加入比較</button>
+      <p id="rival-message" class="message" role="alert">${esc(rivalMessage)}</p>
+      <ul id="rival-help" class="detail">
+        <li>Asvel 或本站的分享連結。</li>
+        <li>自動配裝網站 bis.xivtc.com：在它的頁面全選、複製，再貼上，就會讀出整套裝備和魔晶石。</li>
+        <li>只貼它的網址也可以，但網址裡沒有裝備，會由本站依同樣的設定模擬一套，大約要 5～15 秒。</li>
+      </ul>
+    </form>
+  </section>`;
 }
 
 function radios(name, legend, choices) {
@@ -417,7 +585,7 @@ function settings() {
       CATEGORIES.filter(c => c.tier === tier).map(c => `<label class="chip ${tier}"><input type="checkbox" id="cat-${c.id}" data-category="${c.id}" ${
         options.categories.includes(c.id) ? 'checked' : ''} ${disabled}>${c.name}</label>`).join('')}</div></fieldset>`).join('')}
     ${dutySettings(disabled)}
-    <details class="more-box" ${moreOpen ? 'open' : ''}><summary id="more">更多條件：禁斷、GCD、裝等、種族</summary><div class="more">
+    <details class="box" id="more-options" ${openDetails.has('more-options') ? 'open' : ''}><summary id="more">更多條件：禁斷、GCD、裝等、種族</summary><div class="more">
       ${radios('meld', '禁斷鑲嵌（只有製作裝可以）', [['none', '不禁斷'], ['one', '多鑲 1 顆'], ['full', '鑲滿 5 顆']])}
       ${radios('gcd', 'GCD', [['keep', '不能比原本慢'], ['same', '和原本相同'], ['any', '不限']])}
       <label class="field">裝等下限<input type="number" id="minLevel" min="1" max="999" value="${options.minLevel}" ${disabled}></label>
@@ -456,7 +624,8 @@ function render() {
       <ul class="rows">${slotsOf(original.job).filter(s => original.pieces[s.key]).map(s => row(s, after)).join('')}${foodRow(after)}</ul>
       ${changed ? '<p class="hint note">每格的傷害增減，是只把那一格換回原本時的差距；各格相加不一定等於總差距。</p>' : ''}
       ${statsTable(before, after)}
-    </section>`;
+    </section>
+    ${comparison(before, changed)}`;
   bar.innerHTML = `
     <div class="numbers">
       <div><span class="label">傷害期望</span> <strong>${after.damage.toFixed(2)}</strong> ${after.damage === before.damage ? '' : damageChange(after.damage, before.damage)}</div>
@@ -477,7 +646,7 @@ function render() {
 app.addEventListener('click', event => {
   const button = event.target.closest('button');
   if (!button) return;
-  const { alt, use, undo, food, undoFood } = button.dataset;
+  const { alt, use, undo, food, undoFood, drop } = button.dataset;
   if (alt) toggleAlternatives(alt);
   if (use) {
     const { id, materias } = alternatives[use];
@@ -486,10 +655,16 @@ app.addEventListener('click', event => {
   if (undo) setPiece(undo, original.pieces[undo]);
   if (food) setFood(Number(food));
   if (undoFood) setFood(original.food);
+  if (drop) {
+    rivals = rivals.filter((_, i) => i !== Number(drop));
+    for (let i = 0; i < RIVAL_LIMIT; i++) openDetails.delete(`rival${i}`);
+    render();
+  }
 });
 
 app.addEventListener('change', event => {
   const { id, name, value, checked, dataset } = event.target;
+  if (id === 'rival-text') return;
   if (dataset.pick) {
     if (checked) selected.add(dataset.pick);
     else selected.delete(dataset.pick);
@@ -518,8 +693,19 @@ app.addEventListener('change', event => {
 });
 
 app.addEventListener('toggle', event => {
-  if (event.target.matches('.more-box')) moreOpen = event.target.open;
+  const { id, open: isOpen } = event.target;
+  if (isOpen) openDetails.add(id);
+  else openDetails.delete(id);
 }, true);
+
+app.addEventListener('input', event => {
+  if (event.target.id === 'rival-text') rivalText = event.target.value;
+});
+
+app.addEventListener('submit', event => {
+  event.preventDefault();
+  addRival();
+});
 
 bar.addEventListener('click', event => {
   if (event.target.id === 'solve') solve();

@@ -27,7 +27,7 @@ export class Finder {
     this.slots = slotsOf(set.job);
     this.vectors = Object.fromEntries(this.slots.map(({ key }) => [key, this.pieceVector(set.pieces[key])]));
     // The recast limit always refers to the recommended gearset, not to the one being edited.
-    this.targetGcd = gearsetTotals(data, reference).gcd;
+    this.targetGcd = options.targetGcd ?? gearsetTotals(data, reference).gcd;
   }
 
   pieceVector(piece) {
