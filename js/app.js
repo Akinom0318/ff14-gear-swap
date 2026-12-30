@@ -253,6 +253,15 @@ const percent = (value, base) => {
   return `<span class="${tone(p)}">${signed(p, 2)}%</span>`;
 };
 
+// Change of expected damage, as a number and a percentage.
+const damageChange = (value, base) => {
+  const difference = Math.round((value - base) * 100) / 100;
+  return `<strong class="${tone(difference)}">${signed(difference, 2)}</strong> <span class="ratio">${percent(value, base)}</span>`;
+};
+// Damage when only one slot, or the food, goes back to the original.
+const damageWithOriginal = key => gearsetTotals(data, key === FOOD ? { ...current, food: original.food }
+  : { ...current, pieces: { ...current.pieces, [key]: original.pieces[key] } }).damage;
+
 function sourceTag(gear) {
   const { category, detail } = gear.source;
   const tier = category.tier;
@@ -281,7 +290,7 @@ function materiaList(gear, piece) {
     (cost > 0 ? `<span class="detail">禁斷平均耗 ${cost} 顆</span>` : '');
 }
 
-function row({ key, name }) {
+function row({ key, name }, after) {
   const piece = current.pieces[key];
   const gear = data.gears.get(piece.id);
   const swapped = isSwapped(key);
@@ -296,6 +305,7 @@ function row({ key, name }) {
         <button type="button" class="link" id="undo${key}" data-undo="${key}" ${busy ? 'disabled' : ''}>換回來</button></div>` : ''}
     </div>
     <div class="melds">${materiaList(gear, piece)}</div>
+    <div class="effect">${swapped ? damageChange(after.damage, damageWithOriginal(key)) : ''}</div>
     <button type="button" id="alt${key}" data-alt="${key}" aria-expanded="${open === key}" ${busy ? 'disabled' : ''}>${open === key ? '收起' : '看替代品'}</button>
     ${open === key ? alternativeList(key) : ''}
   </li>`;
@@ -306,12 +316,12 @@ function alternativeList(key) {
   if (alternatives.length === 0) {
     return '<p class="alts detail">沒有符合條件的裝備。可以多開幾種取得方式，或調低裝等下限。</p>';
   }
-  const now = gearsetTotals(data, current);
-  return `<div class="alts"><p class="detail">換上後的傷害變化，和你現在這套比。</p><ol>${alternatives.map((a, i) => {
+  const base = damageWithOriginal(key);
+  return `<div class="alts"><p class="detail">傷害增減是和這格原本的裝備比，其他部位照你現在這套。</p><ol>${alternatives.map((a, i) => {
     const gear = data.gears.get(a.id);
     return `<li><div class="piece"><div class="line">${gearName(gear)}</div><div class="line">${sourceTag(gear)}</div></div>
       <div class="melds">${materiaList(gear, a)}</div>
-      <div class="effect"><strong>${percent(a.damage, now.damage)}</strong>
+      <div class="effect"><div>${damageChange(a.damage, base)}</div>
         <span class="detail ${a.allowed ? '' : 'down'}">GCD ${a.gcd.toFixed(2)}${a.allowed ? '' : '，不符條件'}</span></div>
       <button type="button" id="use${i}" data-use="${i}">換這件</button></li>`;
   }).join('')}</ol></div>`;
@@ -335,23 +345,25 @@ function foodRow(after) {
   const before = data.foods.get(original.food);
   const swapped = current.food !== original.food;
   const isOpen = open === FOOD;
+  const base = damageWithOriginal(FOOD);
   const better = best?.allowed && best.damage > after.damage * 1.00005;
   return `<li class="row${swapped ? ' swapped' : ''}">
     <span class="pick no-box"><span class="slot">食物</span></span>
     <div class="piece">
       <div class="line">${food ? foodName(food) : '<span class="detail">沒有使用食物</span>'}</div>
-      ${better ? `<div class="line"><button type="button" class="link" id="best-food" data-food="${best.id}" ${busy ? 'disabled' : ''}>換成最划算的${esc(data.foods.get(best.id).name)}</button>${percent(best.damage, after.damage)}</div>` : ''}
+      ${better ? `<div class="line"><button type="button" class="link" id="best-food" data-food="${best.id}" ${busy ? 'disabled' : ''}>換成最划算的${esc(data.foods.get(best.id).name)}</button><span class="detail">比現在 ${percent(best.damage, after.damage)}</span></div>` : ''}
       ${swapped ? `<div class="line was">原本：${before ? esc(before.name) : '沒有使用食物'}
         <button type="button" class="link" id="undo-food" data-undo-food="1" ${busy ? 'disabled' : ''}>換回來</button></div>` : ''}
     </div>
     <div class="melds detail">${food ? foodStats(food, stats) : ''}</div>
+    <div class="effect">${swapped ? damageChange(after.damage, base) : ''}</div>
     <button type="button" id="alt${FOOD}" data-alt="${FOOD}" aria-expanded="${isOpen}" ${busy ? 'disabled' : ''}>${isOpen ? '收起' : '看其他食物'}</button>
-    ${isOpen ? `<div class="alts"><p class="detail">食物不受裝等同步影響。傷害變化是和你現在這套比。</p><ol>${
+    ${isOpen ? `<div class="alts"><p class="detail">食物不受裝等同步影響。傷害增減是和原本的食物比，裝備照你現在這套。</p><ol>${
       foods.filter(f => f.id !== current.food).slice(0, FOOD_LIMIT).map(f => {
         const item = data.foods.get(f.id);
         return `<li><div class="piece"><div class="line">${foodName(item)}</div></div>
           <div class="melds detail">${foodStats(item, stats)}</div>
-          <div class="effect"><strong>${percent(f.damage, after.damage)}</strong>
+          <div class="effect"><div>${damageChange(f.damage, base)}</div>
             <span class="detail ${f.allowed ? '' : 'down'}">GCD ${f.gcd.toFixed(2)}${f.allowed ? '' : '，不符條件'}</span></div>
           <button type="button" id="food${f.id}" data-food="${f.id}">換這個</button></li>`;
       }).join('')}</ol></div>` : ''}
@@ -422,12 +434,13 @@ function render() {
     <section class="set" aria-labelledby="set-title">
       <h2 id="set-title">${job.name} <span class="detail">${original.jobLevel} 級${sync}，平均 il${after.level}</span></h2>
       ${unknown.length > 0 ? `<p class="message">有 ${unknown.length} 件裝備不在資料裡，已略過（編號 ${unknown.map(esc).join('、')}）。</p>` : ''}
-      <ul class="rows">${slotsOf(original.job).filter(s => original.pieces[s.key]).map(row).join('')}${foodRow(after)}</ul>
+      <ul class="rows">${slotsOf(original.job).filter(s => original.pieces[s.key]).map(s => row(s, after)).join('')}${foodRow(after)}</ul>
+      ${changed ? '<p class="hint note">每格的傷害增減，是只把那一格換回原本時的差距；各格相加不一定等於總差距。</p>' : ''}
       ${statsTable(before, after)}
     </section>`;
   bar.innerHTML = `
     <div class="numbers">
-      <div><span class="label">傷害期望</span> <strong>${after.damage.toFixed(2)}</strong> ${after.damage === before.damage ? '' : percent(after.damage, before.damage)}</div>
+      <div><span class="label">傷害期望</span> <strong>${after.damage.toFixed(2)}</strong> ${after.damage === before.damage ? '' : damageChange(after.damage, before.damage)}</div>
       <div><span class="label">GCD</span> <strong>${after.gcd.toFixed(2)}</strong>${after.gcd === before.gcd ? '' : ` <span class="label">原 ${before.gcd.toFixed(2)}</span>`}</div>
     </div>
     <p class="notice" role="status">${esc(notice)}</p>

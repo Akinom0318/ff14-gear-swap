@@ -46,7 +46,7 @@ input[type=checkbox], input[type=radio] { width: 17px; height: 17px; margin: 0; 
 .rows, .alts ol { list-style: none; margin: 0; padding: 0; }
 .rows { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; overflow: hidden; }
 .row {
-  display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 300px) auto; gap: 4px 16px; align-items: center; padding: 10px 16px;
+  display: grid; grid-template-columns: 92px minmax(0, 1fr) minmax(0, 250px) 120px auto; gap: 4px 16px; align-items: center; padding: 10px 16px;
 }
 .row + .row { border-top: 1px solid var(--line); }
 .row.swapped { background: var(--tint); }
@@ -82,7 +82,10 @@ p.alts { margin-top: 8px; }
   display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 260px) 120px auto; gap: 4px 16px; align-items: center; padding: 8px 0 8px 27px;
 }
 .alts li + li { border-top: 1px solid var(--line); }
-.effect { display: flex; flex-direction: column; line-height: 1.4; }
+.effect { line-height: 1.4; }
+.alts .effect { display: flex; flex-direction: column; }
+.ratio { font-size: 14px; white-space: nowrap; }
+.hint.note { margin: 8px 0 0; }
 .stats { display: flex; flex-wrap: wrap; gap: 8px 28px; margin: 14px 0 0; }
 .stats dt { color: var(--muted); font-size: 14px; }
 .stats dd { margin: 0; font-weight: 600; }
@@ -114,6 +117,7 @@ footer p { margin: 4px 0; }
 }
 .numbers { display: flex; gap: 24px; white-space: nowrap; }
 .numbers strong { font-size: 20px; }
+.numbers strong.up, .numbers strong.down { font-size: 16px; }
 .notice { flex: 1; margin: 0; font-size: 14px; }
 .actions { display: flex; gap: 8px; align-items: center; }
 progress { width: 160px; accent-color: var(--accent); }
@@ -125,13 +129,14 @@ progress { width: 160px; accent-color: var(--accent); }
   .load-line { flex-wrap: wrap; }
   .load-line input { flex-basis: 100%; }
   .row { grid-template-columns: minmax(0, 1fr) auto; padding: 12px; }
-  .row > .piece, .row > .melds { grid-column: 1 / -1; }
+  .row > .piece, .row > .melds, .row > .effect { grid-column: 1 / -1; }
+  .row > .effect:empty { display: none; }
   .row > .pick { grid-area: 1 / 1; }
   .row > button { grid-area: 1 / 2; }
   .alts li { grid-template-columns: minmax(0, 1fr) auto; padding-left: 0; }
   .alts > .detail, p.alts { padding-left: 0; }
   .alts .piece, .alts .melds { grid-column: 1 / -1; }
-  .effect { flex-direction: row; gap: 12px; align-items: baseline; }
+  .alts .effect { flex-direction: row; gap: 12px; align-items: baseline; }
   .tier { grid-template-columns: 1fr; gap: 4px; }
   .bar { flex-wrap: wrap; padding-left: 16px; padding-right: 16px; }
   .notice { flex-basis: 100%; order: 3; }
